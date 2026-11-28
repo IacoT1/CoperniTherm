@@ -1,0 +1,362 @@
+# =============================================================================
+#  OpenTherm boiler simulator - bench tool for the OpenTherm output of the
+#  thermostat, when no OpenTherm boiler is at hand.
+#
+#  It answers the thermostat like a modulating OpenTherm boiler (flow and
+#  return temperature, modulation, flame, hot water, faults) and shows every
+#  request in its web page and log. Protocol and boiler model: components/otsim
+#  (tested on the PC against a copy of ESPHome's OpenTherm code, tests/otsim_test.cpp).
+#
+#  Board: M5Stack AtomS3 Lite. Any ESP32 works: change the pins below and the
+#  esp32: board.
+#
+#  Wiring, GPIO to GPIO, NO OpenTherm adapter (both boards are 3.3 V logic):
+#
+#     thermostat OpenTherm output  ---[1 kOhm]---  G7  (in_pin)
+#     thermostat OpenTherm input   ---[1 kOhm]---  G8  (out_pin)
+#     thermostat GND               --------------  GND
+#
+#  Thermostat pins (opentherm_out_pin / opentherm_in_pin of its YAML):
+#     ESP32-S3 thermostat   GPIO6 / GPIO7
+#     M5 thermostat         G8 / G7     (two AtomS3 Lite: G8 -> G7 and G7 <- G8)
+#     Shelly 1 Gen3         header pin 1 / header pin 3, GND = header pin 7
+#  The Shelly must be powered ONLY from 12 V DC (or 24-48 V DC) from an isolated
+#  supply: its GND is the L terminal, and here it is joined to the simulator's
+#  USB ground, i.e. to the PC.
+#
+#  Front button: boiler fault on / off. LED:
+#     blue, blinking      no messages from the thermostat
+#     red, blinking       boiler fault (switch or button)
+#     magenta             "No response" switch on
+#     orange              flame on, heating;  yellow: flame on, hot water
+#     green               heating requested, flame off (above setpoint / pause)
+#     dim white           thermostat talking, no heating request
+#
+#  The thermostat must use the OpenTherm output (Settings -> Thermostat ->
+#  Output = OpenTherm) to send a flow setpoint; with another output it still
+#  talks to the boiler (status and readings) with heating disabled.
+# =============================================================================
+
+substitutions:
+  name: opentherm-boiler-sim
+  friendly_name: OpenTherm boiler simulator
+  in_pin: GPIO7                    # header G7: from the thermostat's OpenTherm output
+  out_pin: GPIO8                   # header G8: to the thermostat's OpenTherm input
+  button_pin: GPIO41               # front button of the AtomS3 Lite
+  led_pin: GPIO35                  # on-board WS2812
+  led_channel_colors: GRB          # use RGB if red and green look swapped
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true
+  comment: "OpenTherm boiler simulator (bench tool for the thermostat)"
+  project:
+    name: "custom.opentherm-boiler-sim"
+    version: "1.0.0"
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            id(boiler).response_delay_ms = (uint32_t) id(sim_response_delay).state;
+            id(boiler).boiler.opt.room = id(sim_room).state;
+        - light.turn_on:
+            id: sim_led
+            brightness: 60%
+            effect: "Boiler"
+
+esp32:
+  board: esp32-s3-devkitc-1        # AtomS3 Lite: ESP32-S3FN8
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [otsim]
+
+otsim:
+  id: boiler
+  in_pin:
+    number: ${in_pin}
+    inverted: true                 # the thermostat drives its output LOW for "active"
+    mode:
+      input: true
+      pullup: true                 # reads "at rest" when nothing is connected
+  out_pin:
+    number: ${out_pin}             # HIGH = active, LOW at rest (what the adapter would give)
+
+logger:
+  level: DEBUG                     # every request and response ("otsim" lines)
+  hardware_uart: USB_SERIAL_JTAG   # serial log on the USB-C port (native USB)
+
+wifi:
+  ap:                              # open hotspot, SSID = device name: set the WiFi from it
+    ap_timeout: 90s
+  reboot_timeout: 0s
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  log: true
+
+ota:
+  - platform: esphome              # add a password if the simulator stays on a shared network
+
+# ---- boiler state -------------------------------------------------------------
+sensor:
+  - platform: template
+    id: sim_flow
+    name: "Flow temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: sim_return
+    name: "Return temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: sim_dhw
+    name: "Hot water temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: sim_modulation
+    name: "Modulation"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+  - platform: template
+    id: sim_setpoint
+    name: "Requested flow setpoint"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: sim_rx
+    name: "Requests received"
+    accuracy_decimals: 0
+    state_class: total_increasing
+  - platform: template
+    id: sim_rx_errors
+    name: "Receive errors"
+    accuracy_decimals: 0
+    state_class: total_increasing
+  - platform: template
+    id: sim_tx
+    name: "Responses sent"
+    accuracy_decimals: 0
+    state_class: total_increasing
+  - platform: template
+    id: sim_unknown
+    name: "Unknown-DataId responses"
+    accuracy_decimals: 0
+    state_class: total_increasing
+  - platform: template
+    id: sim_starts
+    name: "Burner starts"
+    accuracy_decimals: 0
+    state_class: total_increasing
+
+binary_sensor:
+  - platform: template
+    id: sim_flame
+    name: "Flame"
+  - platform: template
+    id: sim_ch_active
+    name: "Heating active"
+  - platform: template
+    id: sim_dhw_active
+    name: "Hot water active"
+  - platform: template
+    id: sim_ch_enable
+    name: "Heating enabled by the thermostat"
+  - platform: template
+    id: sim_dhw_enable
+    name: "Hot water enabled by the thermostat"
+  - platform: gpio
+    id: sim_button
+    name: "Fault button"
+    internal: true
+    pin:
+      number: ${button_pin}
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - switch.toggle: sim_fault
+
+text_sensor:
+  - platform: template
+    id: sim_link
+    name: "Link"
+  - platform: template
+    id: sim_last_request
+    name: "Last request"
+  - platform: template
+    id: sim_last_response
+    name: "Last response"
+
+# ---- test conditions ------------------------------------------------------------
+switch:
+  - platform: template
+    id: sim_fault
+    name: "Boiler fault"
+    icon: mdi:alert
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: id(boiler).boiler.opt.fault = true;
+    on_turn_off:
+      - lambda: id(boiler).boiler.opt.fault = false;
+  - platform: template
+    id: sim_no_response
+    name: "No response"
+    icon: mdi:link-off
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: id(boiler).boiler.opt.no_response = true;
+    on_turn_off:
+      - lambda: id(boiler).boiler.opt.no_response = false;
+  - platform: template
+    id: sim_minimal
+    name: "Optional readings missing"
+    icon: mdi:eye-off
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: id(boiler).boiler.opt.minimal = true;
+    on_turn_off:
+      - lambda: id(boiler).boiler.opt.minimal = false;
+  - platform: template
+    id: sim_dhw_draw
+    name: "Hot water tap open"
+    icon: mdi:water-pump
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: id(boiler).boiler.opt.dhw_draw = true;
+    on_turn_off:
+      - lambda: id(boiler).boiler.opt.dhw_draw = false;
+
+number:
+  - platform: template
+    id: sim_response_delay
+    name: "Response delay"
+    icon: mdi:timer-outline
+    unit_of_measurement: "ms"
+    min_value: 20
+    max_value: 750
+    step: 10
+    initial_value: 100
+    optimistic: true
+    restore_value: true
+    mode: box
+    on_value:
+      - lambda: id(boiler).response_delay_ms = (uint32_t) x;
+  - platform: template
+    id: sim_room
+    name: "Water temperature at rest"
+    icon: mdi:thermometer
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 30
+    step: 1
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+    mode: box
+    on_value:
+      - lambda: id(boiler).boiler.opt.room = x;
+
+button:
+  - platform: template
+    name: "Reset counters"
+    icon: mdi:counter
+    on_press:
+      - lambda: id(boiler).reset_stats();
+  - platform: restart
+    name: "Restart"
+
+# ---- publish the state once a second ----------------------------------------------
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto &b = id(boiler).boiler;
+          auto pub = [](sensor::Sensor *s, float v, float eps) {
+            if (!s->has_state() || std::fabs(s->state - v) >= eps) s->publish_state(v);
+          };
+          auto pubb = [](binary_sensor::BinarySensor *s, bool v) {
+            if (!s->has_state() || s->state != v) s->publish_state(v);
+          };
+          auto pubt = [](text_sensor::TextSensor *s, const std::string &v) {
+            if (!s->has_state() || s->state != v) s->publish_state(v);
+          };
+          pub(id(sim_flow), b.flow(), 0.05f);
+          pub(id(sim_return), b.ret(), 0.05f);
+          pub(id(sim_dhw), b.dhw(), 0.05f);
+          pub(id(sim_modulation), b.modulation(), 0.5f);
+          pub(id(sim_setpoint), b.t_set(), 0.05f);
+          pub(id(sim_rx), b.requests(), 0.5f);
+          pub(id(sim_rx_errors), id(boiler).rx_errors(), 0.5f);
+          pub(id(sim_tx), id(boiler).tx_frames(), 0.5f);
+          pub(id(sim_unknown), b.unknown_ids(), 0.5f);
+          pub(id(sim_starts), b.burner_starts(), 0.5f);
+          pubb(id(sim_flame), b.flame());
+          pubb(id(sim_ch_active), b.ch_active());
+          pubb(id(sim_dhw_active), b.dhw_active());
+          pubb(id(sim_ch_enable), b.ch_enable());
+          pubb(id(sim_dhw_enable), b.dhw_enable());
+          const uint32_t quiet = id(boiler).ms_since_request();
+          std::string link;
+          if (quiet == UINT32_MAX)
+            link = id(boiler).rx_errors() ? "Only broken frames: check wiring and polarity" : "Waiting for the thermostat";
+          else if (quiet > 5000)
+            link = "No messages for " + std::to_string(quiet / 1000) + " s";
+          else if (b.opt.no_response)
+            link = "Receiving, not answering (No response)";
+          else
+            link = "Talking with the thermostat";
+          pubt(id(sim_link), link);
+          pubt(id(sim_last_request), id(boiler).last_request());
+          pubt(id(sim_last_response), id(boiler).last_response());
+
+# ---- status LED ---------------------------------------------------------------------
+light:
+  - platform: esp32_rmt_led_strip
+    id: sim_led
+    name: "Status LED"
+    internal: true
+    pin: ${led_pin}
+    num_leds: 1
+    chipset: ws2812
+    channel_colors: ${led_channel_colors}
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    effects:
+      - addressable_lambda:
+          name: "Boiler"
+          update_interval: 50ms
+          lambda: |-
+            const uint32_t now = millis();
+            auto &b = id(boiler).boiler;
+            const bool talking = id(boiler).ms_since_request() < 5000;
+            Color c(20, 20, 20);                                   // talking, no heating request
+            if (b.opt.fault) c = (now / 125) % 2 ? Color(255, 0, 0) : Color(0, 0, 0);
+            else if (b.opt.no_response) c = Color(255, 0, 255);
+            else if (!talking) c = (now / 500) % 2 ? Color(0, 0, 255) : Color(0, 0, 0);
+            else if (b.flame() && b.dhw_active()) c = Color(255, 200, 0);
+            else if (b.flame()) c = Color(255, 90, 0);
+            else if (b.ch_active()) c = Color(0, 255, 0);
+            it[0] = c;

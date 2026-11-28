@@ -1,0 +1,959 @@
+# Italian strings for tools/make_ita.py.
+#
+# Only what a person reads is translated.  MQTT topics, JSON keys and values,
+# set keys and log messages stay in English, so that Node-RED flows and
+# scripts work with both versions.
+#
+# Entity names of writable entities (number, select, switch, text, button)
+# avoid accented letters: they travel in the web UI URLs.
+
+FRIENDLY = {
+    "Smart Thermostat": "Termostato Smart",
+    "Thermostat M5": "Termostato M5",
+    "Thermostat Shelly1G3": "Termostato Shelly1G3",
+}
+
+COMMENTS = {
+    "Smart thermostat - ENV III / MQTT sensor, hysteresis / PID": "Termostato smart - sensore ENV III / MQTT, isteresi / PID",
+    "Thermostat M5 (AtomS3 Lite) - ENV III / MQTT sensor, hysteresis / PID": "Termostato M5 (AtomS3 Lite) - sensore ENV III / MQTT, isteresi / PID",
+    "Thermostat Shelly 1 Gen3 - MQTT / Ecowitt sensor, hysteresis / PID": "Termostato Shelly 1 Gen3 - sensore MQTT / Ecowitt, isteresi / PID",
+}
+
+# ---------------------------------------------------------------- entities --
+NAMES = {
+    # sensors (read only)
+    "Temperature": "Temperatura",
+    "Humidity": "Umidità",
+    "Pressure": "Pressione",
+    "SHT3x temperature": "Temperatura SHT3x",
+    "SHT3x humidity": "Umidità SHT3x",
+    "QMP6988 pressure": "Pressione QMP6988",
+    "MQTT sensor temperature": "Temperatura sensore MQTT",
+    "MQTT sensor humidity": "Umidità sensore MQTT",
+    "MQTT sensor pressure": "Pressione sensore MQTT",
+    "Ecowitt temperature": "Temperatura Ecowitt",
+    "Ecowitt humidity": "Umidità Ecowitt",
+    "Ecowitt pressure": "Pressione Ecowitt",
+    "Schedule setpoint": "Setpoint programma",
+    "PID output": "Uscita PID",
+    "WiFi signal": "Segnale WiFi",
+    "Uptime": "Tempo di attività",
+    "Device temperature": "Temperatura del dispositivo",
+    "Flow setpoint": "Setpoint mandata",
+    "Boiler flow temperature": "Temperatura mandata caldaia",
+    "Boiler return temperature": "Temperatura ritorno caldaia",
+    "Boiler modulation": "Modulazione caldaia",
+    # binary sensors
+    "Relay": "Relè",
+    "Output active": "Uscita attiva",
+    "Sensor fault": "Guasto sensore",
+    "MQTT connected": "MQTT connesso",
+    "Reset button": "Pulsante reset",
+    "Overheat": "Surriscaldamento",
+    "Switch input": "Ingresso SW",
+    "Boiler flame": "Fiamma caldaia",
+    "Boiler heating": "Caldaia in riscaldamento",
+    "Boiler hot water": "Caldaia in sanitario",
+    "Boiler fault": "Guasto caldaia",
+    # text sensors
+    "Status": "Stato",
+    "Active sensor": "Sensore attivo",
+    "Pressure source": "Origine pressione",
+    "Ecowitt HTTP status": "Stato HTTP Ecowitt",
+    "Schedule status": "Stato programma",
+    "Time status": "Stato orologio",
+    "Device time": "Ora del dispositivo",
+    "Autotune status": "Stato auto-tune",
+    "OpenTherm status": "Stato OpenTherm",
+    "Firmware version": "Versione firmware",
+    "MQTT status": "Stato MQTT",
+    "MQTT active prefix": "Prefisso MQTT attivo",
+    "IP address": "Indirizzo IP",
+    "WiFi SSID": "Rete WiFi",
+    "MAC address": "Indirizzo MAC",
+    "ESPHome version": "Versione ESPHome",
+    # switches
+    "Thermostat": "Termostato",
+    "Status LED": "LED di stato",
+    "Sea level pressure local": "Pressione livello mare locale",
+    "Sea level pressure MQTT": "Pressione livello mare MQTT",
+    "MQTT enabled": "MQTT abilitato",
+    "MQTT verify hostname": "MQTT verifica hostname",
+    "Ecowitt HTTP": "Ecowitt HTTP",
+    "MQTT retain": "MQTT retain",
+    "OpenTherm heating enable": "Abilitazione riscaldamento OpenTherm",
+    # numbers
+    "Setpoint": "Setpoint",
+    "Setpoint maximum": "Setpoint massimo",
+    "Flow temperature minimum": "Temperatura mandata minima",
+    "Flow temperature maximum": "Temperatura mandata massima",
+    "Hysteresis": "Isteresi",
+    "PID Kp": "PID Kp",
+    "PID Ki": "PID Ki",
+    "PID Kd": "PID Kd",
+    "PID cycle time": "Tempo di ciclo PID",
+    "Autotune noise band": "Banda auto-tune",
+    "Autotune max rise time": "Auto-tune salita massima",
+    "Autotune max fall time": "Auto-tune discesa massima",
+    "Autotune cycles": "Cicli auto-tune",
+    "Minimum on time": "Tempo minimo ON",
+    "Minimum off time": "Tempo minimo OFF",
+    "MQTT sensor timeout": "Timeout sensore remoto",
+    "SHT3x temperature offset": "Offset temperatura SHT3x",
+    "SHT3x humidity offset": "Offset UR SHT3x",
+    "MQTT temperature offset": "Offset temperatura MQTT",
+    "MQTT humidity offset": "Offset UR MQTT",
+    "Altitude": "Altitudine",
+    "Ecowitt HTTP port": "Porta HTTP Ecowitt",
+    "MQTT port": "Porta MQTT",
+    "MQTT publish interval": "Intervallo pubblicazione MQTT",
+    # selects
+    "Operating mode": "Modo di funzionamento",
+    "Control algorithm": "Algoritmo di regolazione",
+    "Control profile": "Profilo di regolazione",
+    "Output": "Uscita",
+    "Temperature source": "Sorgente temperatura",
+    "Setpoint mode": "Modo setpoint",
+    "Ecowitt sensor": "Sensore Ecowitt",
+    "Ecowitt pressure type": "Tipo pressione Ecowitt",
+    "Autotune rule": "Regola auto-tune",
+    "MQTT security": "Sicurezza MQTT",
+    "Switch input mode": "Modo ingresso SW",
+    # texts
+    "MQTT broker": "Broker MQTT",
+    "MQTT username": "Utente MQTT",
+    "MQTT password": "Password MQTT",
+    "MQTT server": "Server MQTT",
+    "MQTT server port": "Porta server MQTT",
+    "MQTT server username": "Utente server MQTT",
+    "MQTT server password": "Password server MQTT",
+    "MQTT server status": "Stato server MQTT",
+    "MQTT server clients": "Client server MQTT",
+    "Relay inverted": "Rele invertito",
+    "MQTT client ID": "Client ID MQTT",
+    "MQTT topic prefix": "Prefisso topic MQTT",
+    "MQTT sensor topic": "Topic sensore MQTT",
+    "Ecowitt topic": "Topic Ecowitt",
+    "NTP server": "Server NTP",
+    "Time zone": "Fuso orario",
+    "Schedule Monday": "Programma Lun",
+    "Schedule Tuesday": "Programma Mar",
+    "Schedule Wednesday": "Programma Mer",
+    "Schedule Thursday": "Programma Gio",
+    "Schedule Friday": "Programma Ven",
+    "Schedule Saturday": "Programma Sab",
+    "Schedule Sunday": "Programma Dom",
+    # buttons
+    "Restart": "Riavvia",
+    "Factory reset": "Reset di fabbrica",
+    "PID autotune start": "Avvia auto-tune PID",
+    "PID autotune stop": "Ferma auto-tune PID",
+    "MQTT reconnect": "Riconnetti MQTT",
+    # stored control profiles (configuration, disabled by default in Home Assistant)
+    "Profile data heat pump": "Dati profilo pompa di calore",
+    "Profile data boiler": "Dati profilo caldaia",
+    "Profile data custom": "Dati profilo personalizzato",
+}
+# internal entities (never shown): left in English
+NAMES_KEEP = {"Status LED strip"}
+
+# options of the selects (device and UI); same text where the status shows it too
+OPTIONS = {
+    "Heating": "Riscaldamento",
+    "Cooling": "Raffreddamento",
+    "Hysteresis": "Isteresi",
+    "PID": "PID",
+    "Heat pump": "Pompa di calore",
+    "Boiler": "Caldaia",
+    "Custom": "Personalizzato",
+    "Relay": "Relè",
+    "MQTT": "MQTT",
+    "Relay + MQTT": "Relè + MQTT",
+    "OpenTherm": "OpenTherm",
+    "Manual": "Manuale",
+    "Schedule": "Programma",
+    "ENV III (SHT30 + QMP6988)": "ENV III (SHT30 + QMP6988)",
+    "MQTT (JSON)": "MQTT (JSON)",
+    "Ecowitt": "Ecowitt",
+    "Gateway (tempinf)": "Gateway (tempinf)",
+    "External CH1 (temp1f)": "Esterno CH1 (temp1f)",
+    "External CH2 (temp2f)": "Esterno CH2 (temp2f)",
+    "External CH3 (temp3f)": "Esterno CH3 (temp3f)",
+    "External CH4 (temp4f)": "Esterno CH4 (temp4f)",
+    "External CH5 (temp5f)": "Esterno CH5 (temp5f)",
+    "External CH6 (temp6f)": "Esterno CH6 (temp6f)",
+    "External CH7 (temp7f)": "Esterno CH7 (temp7f)",
+    "External CH8 (temp8f)": "Esterno CH8 (temp8f)",
+    "Outdoor array (tempf)": "Stazione esterna (tempf)",
+    "Relative (baromrelin)": "Relativa (baromrelin)",
+    "Absolute (baromabsin)": "Assoluta (baromabsin)",
+    "Disabled": "Disattivato",
+    "On/off switch": "Interruttore on/off",
+    "Push button (toggle)": "Pulsante (commuta)",
+    "Ziegler-Nichols": "Ziegler-Nichols",
+    "Tyreus-Luyben": "Tyreus-Luyben",
+    "No overshoot": "Senza sovraelongazione",
+    "None": "Nessuna",
+    "TLS (CA bundle)": "TLS (bundle CA)",
+    "TLS (custom CA)": "TLS (CA personalizzata)",
+    "TLS (insecure)": "TLS (non sicuro)",
+}
+
+# ------------------------------------------------------ C++ texts (exact) --
+# Each key is the exact content of a C string literal.  Format specifiers
+# must stay the same and in the same order (checked by make_ita.py).
+CPP = {
+    # pressure source
+    "ENV III, absolute": "ENV III, assoluta",
+    "ENV III, sea level (altitude)": "ENV III, livello del mare (altitudine)",
+    "MQTT, as received": "MQTT, come ricevuta",
+    "MQTT, sea level (altitude)": "MQTT, livello del mare (altitudine)",
+    "Ecowitt, relative": "Ecowitt, relativa",
+    "Ecowitt, absolute": "Ecowitt, assoluta",
+    " (altitude)": " (altitudine)",
+    " (altitude 0 m: not reduced)": " (altitudine 0 m: non ridotta)",
+    # status
+    "Starting": "Avvio",
+    "Off": "Spento",
+    "Idle": "A riposo",
+    "Heating": "Riscaldamento",
+    "Cooling": "Raffreddamento",
+    "Waiting (anti short-cycle)": "In attesa (anti cicli brevi)",
+    "Sensor fault": "Guasto sensore",
+    "Autotuning": "Auto-tune in corso",
+    "Overheat protection": "Protezione surriscaldamento",
+    "Unknown": "Sconosciuto",
+    # active sensor
+    "ENV III (fallback)": "ENV III (riserva)",
+    # auto-tune
+    "Running: waiting for first cycle": "In corso: attesa del primo ciclo",
+    "Failed: %s": "Fallito: %s",
+    "Failed: temperature did not %s within %u h (relay %s)": "Fallito: la temperatura non è %s entro %u h (relè %s)",
+    "rise above setpoint + band": "salita sopra setpoint + banda",
+    "fall below setpoint - band": "scesa sotto setpoint - banda",
+    "Running: approaching setpoint (%s)": "In corso: avvicinamento al setpoint (%s)",
+    "relay ON": "relè ON",
+    "relay OFF": "relè OFF",
+    "Running: cycle %d of %d measured": "In corso: ciclo %d di %d misurato",
+    "Running: cycle %d (waiting for stable oscillation)": "In corso: ciclo %d (attesa di oscillazione stabile)",
+    "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)": "Completato: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)",
+    "oscillation too small / too fast": "oscillazione troppo piccola / troppo rapida",
+    "thermostat is off": "termostato spento",
+    "no valid temperature": "nessuna temperatura valida",
+    "already running": "già in corso",
+    "cancelled by user": "annullato dall'utente",
+    "operating mode changed": "modo di funzionamento cambiato",
+    "control profile changed": "profilo di regolazione cambiato",
+    "thermostat switched off": "termostato spento",
+    "setpoint changed": "setpoint cambiato",
+    "sensor fault": "guasto sensore",
+    "overheat protection": "protezione surriscaldamento",
+    # weekly program
+    "Manual": "Manuale",
+    "Clock not synchronized: setpoint kept": "Orologio non sincronizzato: setpoint invariato",
+    "Paused during the PID auto-tune": "Sospeso durante l'auto-tune PID",
+    " until %s %02d:00": " fino a %s %02d:00",
+    "Override %.1f \\u00b0C%s (program %.1f \\u00b0C)": "Modifica manuale %.1f \\u00b0C%s (programma %.1f \\u00b0C)",
+    "Program %.1f \\u00b0C%s": "Programma %.1f \\u00b0C%s",
+    " (all week)": " (tutta la settimana)",
+    # clock
+    "NTP synchronized (": "Sincronizzato via NTP (",
+    "Set from the Ecowitt gateway": "Impostato dal gateway Ecowitt",
+    "Set from the Ecowitt gateway (waiting for NTP ": "Impostato dal gateway Ecowitt (in attesa di NTP ",
+    "Waiting for network": "In attesa della rete",
+    "No NTP server set": "Nessun server NTP impostato",
+    "Waiting for NTP (": "In attesa di NTP (",
+    # MQTT client
+    "Not configured (no broker address)": "Non configurato (manca l'indirizzo del broker)",
+    "Disabled": "Disattivato",
+    "Error: certificate bundle not available in this firmware": "Errore: bundle di certificati non disponibile in questo firmware",
+    "Error: no custom CA compiled in (see tstat_mqtt_ca.h)": "Errore: nessuna CA personalizzata compilata (vedi tstat_mqtt_ca.h)",
+    "Error: insecure TLS not enabled in firmware (sdkconfig)": "Errore: TLS non sicuro non abilitato nel firmware (sdkconfig)",
+    "Applying settings...": "Applicazione delle impostazioni...",
+    "Stopping MQTT client...": "Arresto del client MQTT...",
+    "Error: could not start MQTT client": "Errore: impossibile avviare il client MQTT",
+    "Connecting to %s:%u": "Connessione a %s:%u",
+    "Connected to %s:%u": "Connesso a %s:%u",
+    "Disconnected - retrying": "Disconnesso - nuovo tentativo",
+    "Error: connection failed": "Errore: connessione fallita",
+    "Error: broker refused connection (%s)": "Errore: il broker ha rifiutato la connessione (%s)",
+    "Error: TLS certificate verification failed (flags 0x%x)": "Errore: verifica del certificato TLS fallita (flag 0x%x)",
+    "Error: network error (%s)": "Errore: errore di rete (%s)",
+    "Error: transport/TLS error 0x%x": "Errore: errore di trasporto/TLS 0x%x",
+    "Error": "Errore",
+    # Ecowitt HTTP receiver
+    "Receiving on port %u%s%s%s": "Ricezione sulla porta %u%s%s%s",
+    "Error: cannot listen on port %u (%s)": "Errore: impossibile ascoltare sulla porta %u (%s)",
+    "Listening on port %u (no data yet)": "In ascolto sulla porta %u (ancora nessun dato)",
+    "used by the web UI": "usata dalla WebUI",
+    "port in use or no free socket": "porta occupata o nessun socket libero",
+    # built-in MQTT server
+    "Running on port %u - %d of %d clients": "In funzione sulla porta %u - %d di %d client",
+    "Stopped": "Fermo",
+    "Error: could not start the server task": "Errore: impossibile avviare il task del server",
+    "no free socket": "nessun socket libero",
+    "port in use": "porta occupata",
+    " (local)": " (locale)",
+    # OpenTherm
+    "Not used": "Non usato",
+    "Boiler connected, not used by the control profile": "Caldaia collegata, non usata dal profilo di regolazione",
+    "Waiting for the boiler": "In attesa della caldaia",
+    "No response from the boiler": "Nessuna risposta dalla caldaia",
+    "Boiler fault": "Guasto caldaia",
+    "Connected, flame on": "Collegata, fiamma accesa",
+    "Connected, flame off": "Collegata, fiamma spenta",
+    "OpenTherm only heats": "OpenTherm solo in riscaldamento",
+}
+
+# exact code fragments of the C++ headers (context-dependent texts)
+CPP_FRAGMENTS = {
+    "tstat_core.h": [
+        ('static const char *const k[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};\n  return (d >= 0 && d < 7) ? k[d] : "Mon";',
+         'static const char *const k[] = {"Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"};\n  return (d >= 0 && d < 7) ? k[d] : "Lun";'),
+        ('    case ACTIVE_ECOWITT: return "Ecowitt";\n    default: return "None";',
+         '    case ACTIVE_ECOWITT: return "Ecowitt";\n    default: return "Nessuno";'),
+        ('    case PRES_ECOWITT_ABS: return "Ecowitt, absolute";\n    default: return "None";',
+         '    case PRES_ECOWITT_ABS: return "Ecowitt, absolute";\n    default: return "Nessuna";'),
+    ],
+    "tstat_mqtt.h": [
+        ('{"accepted", "unacceptable protocol", "client ID rejected",\n                                          "server unavailable", "bad username or password", "not authorized"};',
+         '{"accettata", "protocollo non accettato", "client ID rifiutato",\n                                          "server non disponibile", "utente o password errati", "non autorizzato"};'),
+        ('(rc >= 0 && rc <= 5) ? codes[rc] : "unknown");', '(rc >= 0 && rc <= 5) ? codes[rc] : "sconosciuto");'),
+    ],
+}
+
+# device time: Italian day and month names (strftime uses the C locale)
+DEVICE_TIME = (
+    '            if (have_time) strftime(tb, sizeof(tb), "%a %d %b %Y %H:%M", &lt);',
+    '            if (have_time) {\n'
+    '              static const char *const gg[] = {"Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"};\n'
+    '              static const char *const mm[] = {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"};\n'
+    '              snprintf(tb, sizeof(tb), "%s %02d %s %04d %02d:%02d", gg[lt.tm_wday % 7], lt.tm_mday, mm[lt.tm_mon % 12],\n'
+    '                       lt.tm_year + 1900, lt.tm_hour, lt.tm_min);\n'
+    '            }',
+)
+
+# ------------------------------------------------------ web UI (app.js) --
+# Each key is the exact content of a single-quoted literal in www/app.js, as
+# written in the source (escapes included).  Apostrophes in the values are
+# escaped automatically.
+UI = {
+    # days (schedule page)
+    "Monday": "Lunedì", "Tuesday": "Martedì", "Wednesday": "Mercoledì", "Thursday": "Giovedì",
+    "Friday": "Venerdì", "Saturday": "Sabato", "Sunday": "Domenica",
+    # generic
+    "request failed": "richiesta non riuscita",
+    "Cancel": "Annulla",
+    "Could not save: ": "Salvataggio non riuscito: ",
+    "leave empty to keep": "lasciare vuoto per non cambiarla",
+    "Clear password": "Cancella password",
+    "Remove the stored MQTT password?": "Cancellare la password MQTT salvata?",
+    "Clear": "Cancella",
+    "d ": "g ",
+    "Setpoint not saved: ": "Setpoint non salvato: ",
+    "MQTT only": "solo MQTT",
+    "relay only": "solo relè",
+    "relay + MQTT": "relè + MQTT",
+    "Thermostat dial": "Quadrante del termostato",
+    # OpenTherm
+    "OpenTherm \\u00b7 ": "OpenTherm \\u00b7 ",
+    "flow ": "mandata ",
+    "heating off": "riscaldamento spento",
+    " \\u00b7 flame on": " \\u00b7 fiamma accesa",
+    "OpenTherm: no response": "OpenTherm: nessuna risposta",
+    "The boiler does not answer on the OpenTherm line: check the adapter and its two wires to the boiler.":
+        "La caldaia non risponde sulla linea OpenTherm: controllare l'adattatore e i suoi due fili verso la caldaia.",
+    "Boiler fault": "Guasto caldaia",
+    "The boiler reports a fault: see its display.": "La caldaia segnala un guasto: vedere il suo display.",
+    "OpenTherm heats only": "OpenTherm solo in riscaldamento",
+    "In Cooling mode the boiler gets no heat request: choose Heating, or another output.":
+        "In raffreddamento la caldaia non riceve richieste di calore: scegliere Riscaldamento, oppure un'altra uscita.",
+    "OpenTherm boiler": "Caldaia OpenTherm",
+    "Used when the <b>Output</b> of the active control profile is <b>OpenTherm</b>: ":
+        "Si usa quando l'<b>Uscita</b> del profilo di regolazione attivo è <b>OpenTherm</b>: ",
+    "the PID output becomes the flow temperature sent to the boiler (0 % = minimum, 100 % = maximum, set in the Thermostat card); ":
+        "l'uscita del PID diventa la temperatura di mandata inviata alla caldaia (0 % = minima, 100 % = massima, impostate nella scheda Termostato); ",
+    "without heating demand the setpoint is 0 and the boiler stops heating. Hot water stays with the boiler.":
+        "senza richiesta di calore il setpoint è 0 e la caldaia smette di riscaldare. L'acqua calda sanitaria resta gestita dalla caldaia.",
+    "Connected": "Collegata",
+    "No response from the boiler": "Nessuna risposta dalla caldaia",
+    "Flow setpoint": "Setpoint mandata",
+    "Sent to the boiler, computed by the PID.": "Inviato alla caldaia, calcolato dal PID.",
+    "Flow / return": "Mandata / ritorno",
+    "Measured by the boiler. A value the boiler does not report stays empty.":
+        "Misurate dalla caldaia. Un valore che la caldaia non fornisce resta vuoto.",
+    "Modulation": "Modulazione",
+    "Burner": "Bruciatore",
+    "flame on": "fiamma accesa",
+    "flame off": "fiamma spenta",
+    " \\u00b7 heating": " \\u00b7 riscaldamento",
+    " \\u00b7 hot water": " \\u00b7 sanitario",
+    "YES \\u2014 see the boiler display": "S\\u00cc \\u2014 vedere il display della caldaia",
+    "Flow temperature minimum": "Temperatura mandata minima",
+    "Flow temperature maximum": "Temperatura mandata massima",
+    "Setpoint knob": "Manopola del setpoint",
+    "Not saved: ": "Non salvato: ",
+    # banners
+    "Connection to the thermostat lost": "Connessione con il termostato persa",
+    "Reconnecting\\u2026 values shown may be out of date.": "Riconnessione in corso\\u2026 i valori mostrati potrebbero non essere aggiornati.",
+    "Overheat protection": "Protezione surriscaldamento",
+    "The internal temperature of the device is ": "La temperatura interna del dispositivo è ",
+    "too high": "troppo alta",
+    ": the relay is kept OFF until it has cooled down.": ": il relè resta OFF finché non si è raffreddato.",
+    "No temperature data": "Nessun dato di temperatura",
+    "Neither the selected source nor the local ENV III sensor is delivering data. The relay is kept OFF for safety.":
+        "Né la sorgente selezionata né il sensore locale ENV III forniscono dati. Per sicurezza l'uscita resta OFF.",
+    "The selected MQTT / Ecowitt source is not delivering data. The relay is kept OFF for safety.":
+        "La sorgente MQTT / Ecowitt selezionata non fornisce dati. Per sicurezza l'uscita resta OFF.",
+    "Remote sensor timeout": "Timeout sensore remoto",
+    "No MQTT / Ecowitt data received in time: using the local ENV III sensor until the remote data comes back.":
+        "Nessun dato MQTT / Ecowitt ricevuto in tempo: si usa il sensore locale ENV III finché i dati remoti non riprendono.",
+    "Autotuning": "Auto-tune in corso",
+    "PID auto-tune running": "Auto-tune PID in corso",
+    "Error": "Errore",
+    "MQTT problem": "Problema MQTT",
+    # home
+    "Current": "Attuale",
+    "Decrease setpoint": "Diminuisci setpoint",
+    "Increase setpoint": "Aumenta setpoint",
+    "Thermostat": "Termostato",
+    "On \\u2014 tap to switch off": "Acceso \\u2014 tocca per spegnere",
+    "Off \\u2014 tap to switch on": "Spento \\u2014 tocca per accendere",
+    "Mode": "Modo",
+    "Heating or cooling": "Riscaldamento o raffreddamento",
+    "Weekly program": "Programma settimanale",
+    "Setpoint set by hand \\u00b7 edit the program": "A mano \\u00b7 modifica il programma",
+    "Output": "Uscita",
+    "cooling active": "raffreddamento",
+    "heating active": "riscaldamento",
+    "output off": "spenta",
+    "Sensor": "Sensore",
+    " (fallback)": " (riserva)",
+    " (MQTT fallback)": " (riserva MQTT)",
+    "fallback": "riserva",
+    "fallback (remote data timeout)": "riserva (timeout dati remoti)",
+    "selected: ": "selezionato: ",
+    "Control": "Regolazione",
+    "output ": "uscita ",
+    "band ": "banda ",
+    "Off": "Spento",
+    "Pressure": "Pressione",
+    "humidity ": "umidità ",
+    # schedule page
+    "Previous day": "Giorno precedente",
+    "Next day": "Giorno successivo",
+    "Weekly schedule": "Programma settimanale",
+    "Select the hours, type the temperature and press <b>OK</b>. ":
+        "Seleziona le ore, scrivi la temperatura e premi <b>OK</b>. ",
+    "Each hour runs from hh:00 to hh:59. The program is used when the setpoint mode is <b>Schedule</b>.":
+        "Ogni ora va da hh:00 a hh:59. Il programma si usa quando il modo setpoint è <b>Programma</b>.",
+    "NTP synchronized": "Sincronizzato via NTP",
+    "Schedule off: the setpoint is set by hand": "Programma spento: il setpoint si imposta a mano",
+    "Temperature for the selected hours": "Temperatura per le ore selezionate",
+    "All": "Tutte",
+    "Copy to": "Copia su",
+    "Copy": "Copia",
+    "Copy this day to": "Copia questo giorno su",
+    "Week overview": "Riepilogo della settimana",
+    " hour selected": " ora selezionata",
+    " hours selected": " ore selezionate",
+    "no hour selected": "nessuna ora selezionata",
+    "Monday – Friday": "Lunedì – venerdì",
+    "Saturday and Sunday": "Sabato e domenica",
+    "All days": "Tutti i giorni",
+    "Select one or more hours first": "Seleziona prima una o più ore",
+    "Type a temperature": "Scrivi una temperatura",
+    "Program not loaded yet": "Programma non ancora caricato",
+    " hour": " ora",
+    " hours": " ore",
+    " set to ": " impostate a ",
+    " copied to ": " copiato su ",
+    # settings: thermostat
+    "Control profile, output, operating mode and control algorithm.": "Profilo di regolazione, uscita, modo di funzionamento e algoritmo.",
+    "Control profile": "Profilo di regolazione",
+    "Each profile keeps its own algorithm, hysteresis, minimum times, PID values, ":
+        "Ogni profilo ha il suo algoritmo, isteresi, tempi minimi, valori PID, ",
+    "auto-tune options and output: choosing a profile loads them, and every change is saved in the active profile. ":
+        "opzioni dell'auto-tune e uscita: scegliendo un profilo si caricano i suoi valori, e ogni modifica si salva nel profilo attivo. ",
+    "Factory values: <b>Heat pump</b> long minimum times, MQTT output; <b>Boiler</b> relay output; <b>Custom</b> relay + MQTT. ":
+        "Valori di fabbrica: <b>Pompa di calore</b> tempi minimi lunghi, uscita MQTT; <b>Caldaia</b> uscita relè; <b>Personalizzato</b> relè + MQTT. ",
+    "Switching stops a running auto-tune.": "Il cambio di profilo interrompe un auto-tune in corso.",
+    "Where the heating / cooling request goes: <b>Relay</b> only, <b>MQTT</b> only ":
+        "Dove va la richiesta di riscaldamento / raffreddamento: solo <b>relè</b>, solo <b>MQTT</b> ",
+    "(<code>relay</code> topic, the relay stays open), both, or <b>OpenTherm</b>: a modulating boiler gets the flow temperature ":
+        "(topic <code>relay</code>, il relè resta aperto), entrambi, oppure <b>OpenTherm</b>: una caldaia modulante riceve la temperatura di mandata ",
+    "computed by the PID (OpenTherm adapter required). Saved in the active profile.":
+        "calcolata dal PID (serve un adattatore OpenTherm). Si salva nel profilo attivo.",
+    "OpenTherm: flow temperature at 0 % PID output. ": "OpenTherm: temperatura di mandata con uscita PID 0 %. ",
+    "Below this the boiler is not worth running.": "Più in basso non conviene far funzionare la caldaia.",
+    "OpenTherm: flow temperature at 100 % PID output and during the auto-tune. ":
+        "OpenTherm: temperatura di mandata con uscita PID 100 % e durante l'auto-tune. ",
+    "About 40 ": "Circa 40 ",
+    "C for floor heating, 60\\u201370 ": "C per i pannelli radianti, 60\\u201370 ",
+    "C for radiators.": "C per i radiatori.",
+    "Operating mode": "Modo di funzionamento",
+    "<b>Heating</b>: output ON when below the setpoint. <b>Cooling</b>: output ON when above the setpoint. ":
+        "<b>Riscaldamento</b>: uscita ON sotto il setpoint. <b>Raffreddamento</b>: uscita ON sopra il setpoint. ",
+    "The <b>OpenTherm</b> output only heats.": "L'uscita <b>OpenTherm</b> funziona solo in riscaldamento.",
+    "Control algorithm": "Algoritmo di regolazione",
+    "Hysteresis (on/off) or PID with time-proportioning of the relay. ": "Isteresi (on/off) oppure PID con modulazione a tempo dell'uscita. ",
+    "With the <b>OpenTherm</b> output the PID is always used.": "Con l'uscita <b>OpenTherm</b> si usa sempre il PID.",
+    "Total switching band centred on the setpoint (heating: ON at setpoint \\u2212 H/2, OFF at setpoint + H/2).":
+        "Banda totale di commutazione centrata sul setpoint (riscaldamento: ON a setpoint \\u2212 H/2, OFF a setpoint + H/2).",
+    "Minimum on time": "Tempo minimo ON",
+    "Anti short-cycle protection: the output stays ON at least this long (not applied on faults).":
+        "Protezione dai cicli brevi: l'uscita resta ON almeno per questo tempo (non vale in caso di guasto).",
+    "Minimum off time": "Tempo minimo OFF",
+    "The output stays OFF at least this long before switching on again (also after boot).":
+        "L'uscita resta OFF almeno per questo tempo prima di riaccendersi (anche dopo l'avvio).",
+    "Setpoint maximum": "Setpoint massimo",
+    "Upper limit of the setpoint and of the weekly program: 35 ": "Limite superiore del setpoint e del programma settimanale: 35 ",
+    "C for rooms, ": "C per gli ambienti, ",
+    "up to 90 ": "fino a 90 ",
+    "C to control a water temperature (e.g. a buffer tank).": "C per regolare una temperatura dell'acqua (ad esempio un accumulo).",
+    # settings: PID
+    "Used when the control algorithm is <b>PID</b>; values of the active control profile. Units: Kp 1/":
+        "Si usa quando l'algoritmo è <b>PID</b>; valori del profilo di regolazione attivo. Unità: Kp 1/",
+    "C; output 0\\u2013100 % of the cycle time.": "C; uscita 0\\u2013100 % del tempo di ciclo.",
+    "Start auto-tune": "Avvia auto-tune",
+    "Start PID auto-tune": "Avvia l'auto-tune PID",
+    "The relay will be cycled around the current setpoint to measure the response of your system: ":
+        "L'uscita verrà accesa e spenta attorno al setpoint attuale per misurare la risposta dell'impianto: ",
+    " cycles, the first one discarded. ": " cicli, il primo scartato. ",
+    "This can take several hours": "Può richiedere diverse ore",
+    " (each cycle up to ": " (ogni ciclo fino a ",
+    " h with the limits set)": " h con i limiti impostati)",
+    "Keep the setpoint close to the usual operating temperature and avoid changing it meanwhile.":
+        "Tieni il setpoint vicino alla temperatura abituale ed evita di cambiarlo durante la prova.",
+    "Start": "Avvia",
+    "Auto-tune requested": "Auto-tune richiesto",
+    "Stop": "Ferma",
+    "Kp (proportional)": "Kp (proporzionale)",
+    "Ki (integral)": "Ki (integrale)",
+    "Kd (derivative)": "Kd (derivativo)",
+    "PID cycle time": "Tempo di ciclo PID",
+    "Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle). Not used with OpenTherm.":
+        "Periodo della modulazione a tempo (ad esempio 50 % = ON per metà del ciclo). Non usato con OpenTherm.",
+    "PID output": "Uscita PID",
+    "Auto-tune (relay method)": "Auto-tune (metodo a relè)",
+    "Tuning rule": "Regola di taratura",
+    "Tyreus-Luyben is conservative and suits room heating; Ziegler-Nichols is faster but overshoots.":
+        "Tyreus-Luyben è prudente e adatta al riscaldamento degli ambienti; Ziegler-Nichols è più rapida ma supera il setpoint.",
+    "Noise band": "Banda di rumore",
+    "Relay switches at setpoint \\u00b1 noise band; must be larger than the sensor noise.":
+        "L'uscita commuta a setpoint \\u00b1 banda; deve essere più ampia del rumore del sensore.",
+    "Measured cycles": "Cicli misurati",
+    "Oscillation cycles averaged for the result (1\\u20135). One more cycle is run first and discarded. ":
+        "Cicli di oscillazione mediati per il risultato (1\\u20135). Prima se ne esegue uno in più, che viene scartato. ",
+    "More cycles = more accurate, longer test.": "Più cicli = risultato più preciso, prova più lunga.",
+    "Max rise time": "Salita massima",
+    "Longest wait for the temperature to rise above setpoint + band. The test fails if exceeded.":
+        "Attesa massima perché la temperatura salga sopra setpoint + banda. Se viene superata la prova fallisce.",
+    "Max fall time": "Discesa massima",
+    "Longest wait for the temperature to fall below setpoint \\u2212 band. Slow, well insulated houses need more.":
+        "Attesa massima perché la temperatura scenda sotto setpoint \\u2212 banda. Le case lente e ben isolate richiedono di più.",
+    "Status": "Stato",
+    # settings: temperature source
+    "Temperature source": "Sorgente temperatura",
+    "Where the room temperature comes from: the local M5Stack ENV III (SHT30 + QMP6988 on I\\u00b2C, ":
+        "Da dove arriva la temperatura ambiente: il sensore locale M5Stack ENV III (SHT30 + QMP6988 su I\\u00b2C, ",
+    "not on the Shelly version), an external device publishing JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ":
+        "non sulla versione Shelly), un dispositivo esterno che pubblica JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ",
+    "on an MQTT topic (humidity and pressure optional), or an <b>Ecowitt</b> gateway, which sends its data directly to the thermostat ":
+        "su un topic MQTT (umidità e pressione facoltative), oppure un gateway <b>Ecowitt</b>, che invia i dati direttamente al termostato ",
+    "(HTTP, no broker needed) or through MQTT. ": "(HTTP, senza broker) o tramite MQTT. ",
+    "With a remote source selected, the local ENV III (if present) takes over when no data arrives within the timeout; ":
+        "Con una sorgente remota, se non arrivano dati entro il timeout subentra l'ENV III locale (se presente); ",
+    "without a local sensor the relay is switched off.": "senza sensore locale l'uscita viene spenta.",
+    "MQTT sensor topic": "Topic sensore MQTT",
+    "Topic of the external sensor (wildcards + and # allowed).": "Topic del sensore esterno (ammessi i caratteri jolly + e #).",
+    "Maximum age of the MQTT / Ecowitt data. Older data = not available ":
+        "Età massima dei dati MQTT / Ecowitt. Dati più vecchi = non disponibili ",
+    "(local ENV III used if present, otherwise relay OFF).": "(si usa l'ENV III locale se presente, altrimenti uscita OFF).",
+    "IP of this thermostat": "IP di questo termostato",
+    "/data/report/ (any path works)": "/data/report/ (va bene qualsiasi percorso)",
+    "shorter than the remote sensor timeout": "minore del timeout del sensore remoto",
+    "shorter than ": "minore di ",
+    " seconds": " secondi",
+    "Gateway settings": "Impostazioni del gateway",
+    "In the web UI of the gateway: <i>Weather Services \\u2192 Customized</i> (or <i>DIY Upload Servers</i> in the WS View app). ":
+        "Nell'interfaccia web del gateway: <i>Weather Services \\u2192 Customized</i> (oppure <i>DIY Upload Servers</i> nell'app WS View). ",
+    "The upload interval must be shorter than the <b>Remote sensor timeout</b> set above, otherwise the data expire between two uploads.":
+        "L'intervallo di invio deve essere minore del <b>Timeout sensore remoto</b> impostato sopra, altrimenti i dati scadono tra un invio e l'altro.",
+    "Ecowitt gateway": "Gateway Ecowitt",
+    "Ecowitt temperature sensor": "Sensore di temperatura Ecowitt",
+    "<b>Gateway</b>: sensor built into the gateway (tempinf / humidityin). ":
+        "<b>Gateway</b>: sensore interno del gateway (tempinf / humidityin). ",
+    "<b>CH1\\u2026CH8</b>: external WN31 / WH31 sensors (temp1f\\u2026temp8f). <b>Outdoor array</b>: weather station (tempf).":
+        "<b>CH1\\u2026CH8</b>: sensori esterni WN31 / WH31 (temp1f\\u2026temp8f). <b>Stazione esterna</b>: stazione meteo (tempf).",
+    "Ecowitt pressure": "Pressione Ecowitt",
+    "<b>Relative</b>: sea-level value as calibrated in the gateway (baromrelin). ":
+        "<b>Relativa</b>: valore al livello del mare, come calibrato nel gateway (baromrelin). ",
+    "<b>Absolute</b>: station pressure (baromabsin).": "<b>Assoluta</b>: pressione della stazione (baromabsin).",
+    "Ecowitt over HTTP (no broker needed)": "Ecowitt via HTTP (senza broker)",
+    "HTTP receiver": "Ricevitore HTTP",
+    "The gateway sends its data straight to the thermostat (Ecowitt protocol, HTTP POST).":
+        "Il gateway invia i dati direttamente al termostato (protocollo Ecowitt, HTTP POST).",
+    "HTTP port": "Porta HTTP",
+    "Port 80 is used by this web UI: use another one (default 8080).": "La porta 80 è usata da questa interfaccia: usarne un'altra (predefinita 8080).",
+    "Receiver status": "Stato del ricevitore",
+    "Ecowitt over MQTT (optional)": "Ecowitt via MQTT (facoltativo)",
+    "Ecowitt topic": "Topic Ecowitt",
+    "Topic set in the MQTT settings of the gateway (leave empty if the HTTP receiver is used). ":
+        "Topic impostato nelle impostazioni MQTT del gateway (lasciare vuoto se si usa il ricevitore HTTP). ",
+    "The payload <code>tempinf=74.66&amp;baromrelin=30.059&amp;\\u2026</code> is in ":
+        "Il payload <code>tempinf=74.66&amp;baromrelin=30.059&amp;\\u2026</code> è in ",
+    "F / inHg and is converted to ": "F / inHg e viene convertito in ",
+    "C / hPa.": "C / hPa.",
+    "Calibration offsets": "Offset di calibrazione",
+    "ENV III temperature offset": "Offset temperatura ENV III",
+    "ENV III humidity offset": "Offset umidità ENV III",
+    "MQTT / Ecowitt temperature offset": "Offset temperatura MQTT / Ecowitt",
+    "MQTT / Ecowitt humidity offset": "Offset umidità MQTT / Ecowitt",
+    "Atmospheric pressure": "Pressione atmosferica",
+    "Altitude": "Altitudine",
+    "Height of the installation above sea level, used to reduce an absolute pressure to sea level (not applied to the Ecowitt data).":
+        "Quota dell'installazione sul livello del mare, per ridurre al livello del mare una pressione assoluta (non si applica ai dati Ecowitt).",
+    "<span>Altitude is 0 m: the sea-level switches have no effect until the altitude is set.</span>":
+        "<span>L'altitudine è 0 m: gli interruttori del livello del mare non hanno effetto finché non si imposta l'altitudine.</span>",
+    "Sea-level pressure: ENV III": "Pressione al livello del mare: ENV III",
+    "The QMP6988 measures the absolute (station) pressure. Enable to show it reduced to sea level, as in weather reports.":
+        "Il QMP6988 misura la pressione assoluta (della stazione). Attivare per mostrarla ridotta al livello del mare, come nei bollettini meteo.",
+    "Sea-level pressure: MQTT JSON": "Pressione al livello del mare: MQTT JSON",
+    "Enable only if the external sensor sends the absolute pressure; leave off if it already sends the sea-level value. ":
+        "Attivare solo se il sensore esterno invia la pressione assoluta; lasciare spento se invia già il valore al livello del mare. ",
+    "For an Ecowitt gateway use the <b>Ecowitt pressure</b> selection instead.":
+        "Per un gateway Ecowitt usare invece la scelta <b>Pressione Ecowitt</b>.",
+    "Live readings (raw, before offsets and corrections)": "Letture in tempo reale (grezze, prima di offset e correzioni)",
+    "Active sensor": "Sensore attivo",
+    "Pressure in use": "Pressione in uso",
+    "Value shown on the Home page, after the sea-level settings. Without pressure from the remote source the ENV III value is used.":
+        "Valore mostrato nella pagina Home, dopo le impostazioni del livello del mare. Senza pressione dalla sorgente remota si usa quella dell'ENV III.",
+    " (abs.)": " (ass.)",
+    # settings: MQTT
+    "MQTT broker": "Broker MQTT",
+    "Custom topics for readings, relay state and full configuration; every payload is a JSON object. Home Assistant keeps using the native ESPHome API. ":
+        "Topic personalizzati per letture, stato dell'uscita e configurazione completa; ogni payload è un oggetto JSON. Home Assistant continua a usare l'API nativa di ESPHome. ",
+    "Changes are applied automatically a couple of seconds after editing.": "Le modifiche si applicano da sole un paio di secondi dopo.",
+    "MQTT enabled": "MQTT abilitato",
+    "Broker address": "Indirizzo del broker",
+    "Host name or IP address (a port can be appended: host:1883). ": "Nome host o indirizzo IP (si può aggiungere la porta: host:1883). ",
+    "Leave empty when the <b>MQTT server</b> below runs on this thermostat: it connects to itself (127.0.0.1).":
+        "Lasciare vuoto quando il <b>Server MQTT</b> qui sotto è acceso su questo termostato: si collega a sé stesso (127.0.0.1).",
+    # inverted relay
+    "Inverted relay": "Relè invertito",
+    " (inverted)": " (invertito)",
+    "<b>Off</b>: the contact closes when heating / cooling is requested. ":
+        "<b>Spento</b>: il contatto si chiude quando c'è richiesta di riscaldamento / raffreddamento. ",
+    "<b>On</b>: the contact opens on request, for normally-open zone valves (closed when powered) or a normally-closed wiring. ":
+        "<b>Acceso</b>: il contatto si apre sulla richiesta, per le valvole di zona normalmente aperte (chiuse quando alimentate) o un cablaggio sul contatto normalmente chiuso. ",
+    "Same for every profile; faults, boot and updates leave the output in its \\u201cno request\\u201d state. ":
+        "Vale per tutti i profili; guasti, avvio e aggiornamenti lasciano l'uscita nello stato \\u201cnessuna richiesta\\u201d. ",
+    "Output and Relay always show the request, not the contact.": "Uscita e Relè mostrano sempre la richiesta, non il contatto.",
+    # built-in MQTT server
+    "MQTT server": "Server MQTT",
+    "MQTT server problem": "Problema del server MQTT",
+    "A small MQTT broker built into the thermostat, for houses without one: enable it on <b>one</b> ":
+        "Un piccolo broker MQTT dentro il termostato, per le case che non ne hanno uno: va acceso su <b>un solo</b> ",
+    "thermostat only. The Ecowitt gateway and the other thermostats connect to it; this thermostat connects to itself. ":
+        "termostato. Il gateway Ecowitt e gli altri termostati si collegano a lui; questo termostato si collega a sé stesso. ",
+    "Messages are delivered at QoS 0; retained messages are kept in RAM until a restart (every thermostat publishes them again when it reconnects).":
+        "I messaggi sono consegnati con QoS 0; i messaggi retained restano in RAM fino al riavvio (ogni termostato li ripubblica quando si ricollega).",
+    "Running": "In funzione",
+    "none": "nessuno",
+    "not needed": "non servono",
+    "username / password set here": "utente e password impostati qui",
+    "This thermostat": "Questo termostato",
+    "MQTT enabled, broker address empty": "MQTT abilitato, indirizzo del broker vuoto",
+    "Other thermostats": "Altri termostati",
+    ", port ": ", porta ",
+    ", credentials: ": ", credenziali: ",
+    "Ecowitt gateway (MQTT)": "Gateway Ecowitt (MQTT)",
+    "as in \\u201cEcowitt topic\\u201d": "come in \\u201cTopic Ecowitt\\u201d",
+    ", interval shorter than ": ", intervallo minore di ",
+    "Gateways without MQTT": "Gateway senza MQTT",
+    "HTTP upload to ": "invio HTTP a ",
+    ", passed on to the others on the Ecowitt topic": ", inoltrato agli altri sul topic Ecowitt",
+    "How to connect": "Come collegarsi",
+    "Reserve the IP address of this thermostat in the router (DHCP reservation): ":
+        "Riservare nel router l'indirizzo IP di questo termostato (prenotazione DHCP): ",
+    "the other thermostats and the gateway find the server by its address. All thermostats use the same <b>Ecowitt topic</b>, ":
+        "gli altri termostati e il gateway trovano il server tramite il suo indirizzo. Tutti i termostati usano lo stesso <b>Topic Ecowitt</b>, ",
+    "each one selects its own sensor (CH1\\u2026CH8).": "ognuno sceglie il proprio sensore (CH1\\u2026CH8).",
+    "Accepts MQTT 3.1, 3.1.1 and 5 clients on the LAN.": "Accetta client MQTT 3.1, 3.1.1 e 5 sulla rete locale.",
+    "Default 1883. Not 80 (web UI) nor the Ecowitt HTTP port.": "Predefinita 1883. Non la 80 (WebUI) né la porta HTTP Ecowitt.",
+    "Empty = anonymous access. When set, every client must log in with it (this thermostat does it by itself).":
+        "Vuoto = accesso anonimo. Se impostato, ogni client deve autenticarsi (questo termostato lo fa da solo).",
+    "Connected clients": "Client collegati",
+    "<span>The MQTT client of this thermostat is off: ": "<span>Il client MQTT di questo termostato è spento: ",
+    "switch on <b>MQTT enabled</b> (broker address empty) to let it use the server too.</span>":
+        "accendere <b>MQTT abilitato</b> (indirizzo del broker vuoto) perché usi anche lui il server.</span>",
+    "Usually 1883 (plain) or 8883 (TLS).": "Di solito 1883 (in chiaro) o 8883 (TLS).",
+    "Username": "Utente",
+    "Write-only: the stored password is never shown.": "Solo scrittura: la password salvata non viene mai mostrata.",
+    "Security": "Sicurezza",
+    "<b>CA bundle</b>: brokers with a certificate from a public CA. <b>Custom CA</b>: certificate compiled into the firmware (tstat_mqtt_ca.h). <b>Insecure</b>: encrypted, server not verified.":
+        "<b>Bundle CA</b>: broker con certificato di una CA pubblica. <b>CA personalizzata</b>: certificato compilato nel firmware (tstat_mqtt_ca.h). <b>Non sicuro</b>: cifrato, server non verificato.",
+    "Verify hostname": "Verifica hostname",
+    "Check that the broker certificate matches the address (TLS only).": "Controlla che il certificato del broker corrisponda all'indirizzo (solo TLS).",
+    "Empty = device name.": "Vuoto = nome del dispositivo.",
+    "Topic prefix": "Prefisso topic",
+    "Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.":
+        "Radice di tutti i topic personalizzati. Vuoto = <code>thermostat/&lt;nome dispositivo&gt;</code>.",
+    "Publish interval": "Intervallo di pubblicazione",
+    "Periodic publication of <code>&lt;prefix&gt;/state</code>. The single topics ":
+        "Pubblicazione periodica di <code>&lt;prefix&gt;/state</code>. I topic singoli ",
+    "(<code>/relay</code>, <code>/temperature</code>, \\u2026) are published once per change, and all of them again at every connection.":
+        "(<code>/relay</code>, <code>/temperature</code>, \\u2026) si pubblicano una volta per ogni cambio, e tutti di nuovo a ogni connessione.",
+    "Retained messages": "Messaggi retained",
+    "<b>On</b>: state, config and status topics carry the retain flag (the broker keeps the last value for new subscribers). ":
+        "<b>Acceso</b>: i topic state, config e status hanno il flag retain (il broker conserva l'ultimo valore per i nuovi iscritti). ",
+    "<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained.":
+        "<b>Spento</b>: nulla è retained, last will compreso; i valori ancora conservati dal broker vengono cancellati alla riconnessione. <code>/event</code> non è mai retained.",
+    "Reconnect": "Riconnetti",
+    "Reconnecting": "Riconnessione",
+    "Topics": "Topic",
+    "all live values": "tutti i valori in tempo reale",
+    "all parameters": "tutti i parametri",
+    "relay changes, auto-tune results, overheat, command acks": "cambi dell'uscita, risultati auto-tune, surriscaldamento, conferme dei comandi",
+    "write one parameter: 21.5 or {\"setpoint\":21.5}": "scrive un parametro: 21.5 oppure {\"setpoint\":21.5}",
+    "several parameters: {\"setpoint\":21.5,\"mode\":\"heat\"}": "più parametri: {\"setpoint\":21.5,\"mode\":\"heat\"}",
+    "/set/<key>  or  /<key>/set": "/set/<key>  oppure  /<key>/set",
+    # settings: schedule and clock
+    "Schedule and clock": "Programma e orologio",
+    "<b>Manual</b>: the setpoint is set by hand. <b>Schedule</b>: the setpoint follows the ":
+        "<b>Manuale</b>: il setpoint si imposta a mano. <b>Programma</b>: il setpoint segue il ",
+    "weekly program of the <a href=\"#schedule\">Schedule</a> page; a change by hand lasts until the next change of the program. ":
+        "programma settimanale della pagina <a href=\"#schedule\">Programma</a>; una modifica a mano dura fino al cambio successivo del programma. ",
+    "The program needs the time: from the NTP server or, without NTP, from an Ecowitt gateway.":
+        "Il programma ha bisogno dell'ora: dal server NTP oppure, senza NTP, da un gateway Ecowitt.",
+    "Setpoint mode": "Modo setpoint",
+    "Schedule status": "Stato programma",
+    "NTP server": "Server NTP",
+    "Host name or IP address, e.g. <code>pool.ntp.org</code>, <code>it.pool.ntp.org</code> or the IP of the local router.":
+        "Nome host o indirizzo IP, ad esempio <code>pool.ntp.org</code>, <code>it.pool.ntp.org</code> o l'IP del router di casa.",
+    "Time zone": "Fuso orario",
+    "POSIX time zone with daylight saving rules. Italy / central Europe: <code>CET-1CEST,M3.5.0,M10.5.0/3</code>; ":
+        "Fuso orario POSIX con le regole dell'ora legale. Italia / Europa centrale: <code>CET-1CEST,M3.5.0,M10.5.0/3</code>; ",
+    "UK: <code>GMT0BST,M3.5.0/1,M10.5.0</code>; US Eastern: <code>EST5EDT,M3.2.0,M11.1.0</code>.":
+        "Regno Unito: <code>GMT0BST,M3.5.0/1,M10.5.0</code>; USA costa est: <code>EST5EDT,M3.2.0,M11.1.0</code>.",
+    "Device time": "Ora del dispositivo",
+    "Time source": "Origine dell'ora",
+    # settings: Shelly input and protection
+    "Input and protection": "Ingresso e protezione",
+    "The <b>SW</b> terminal can switch the thermostat on and off. ": "Il morsetto <b>SW</b> può accendere e spegnere il termostato. ",
+    "The internal NTC protects the device: above the trip temperature (75 ": "L'NTC interno protegge il dispositivo: sopra la soglia di intervento (75 ",
+    "C by default) the relay is forced OFF ": "C di default) il relè viene forzato OFF ",
+    "until the temperature drops below the release value (65 ": "finché la temperatura non scende sotto il valore di rilascio (65 ",
+    "C).": "C).",
+    "Switch input mode": "Modo ingresso SW",
+    "<b>On/off switch</b>: closed = thermostat on, open = off. ": "<b>Interruttore on/off</b>: chiuso = termostato acceso, aperto = spento. ",
+    "<b>Push button</b>: each press toggles the thermostat. The web UI / Home Assistant can still override until the next change of the input.":
+        "<b>Pulsante</b>: ogni pressione accende o spegne il termostato. Interfaccia web e Home Assistant possono comunque cambiarlo fino alla variazione successiva dell'ingresso.",
+    "Switch input": "Ingresso SW",
+    "ON (closed)": "ON (chiuso)",
+    "OFF (open)": "OFF (aperto)",
+    "Device temperature": "Temperatura del dispositivo",
+    "ACTIVE \\u2014 relay forced OFF": "ATTIVA \\u2014 relè forzato OFF",
+    # settings: system
+    "System": "Sistema",
+    "Device": "Dispositivo",
+    "IP address": "Indirizzo IP",
+    "WiFi network": "Rete WiFi",
+    "Signal": "Segnale",
+    "MAC address": "Indirizzo MAC",
+    "Uptime": "Tempo di attività",
+    "Status LED": "LED di stato",
+    "Off = the status LED stays completely dark. It is switched on again by a factory reset (WiFi setup).":
+        "Spento = il LED di stato resta completamente buio. Si riaccende con un reset di fabbrica (configurazione WiFi).",
+    "Restart": "Riavvia",
+    "Restart the thermostat now? The relay is switched off during the reboot.": "Riavviare ora il termostato? Durante il riavvio il relè è spento.",
+    "Restarting\\u2026": "Riavvio in corso\\u2026",
+    "Factory reset": "Reset di fabbrica",
+    "All settings are restored to their initial values and the WiFi credentials are erased. ":
+        "Tutte le impostazioni tornano ai valori iniziali e le credenziali WiFi vengono cancellate. ",
+    "The thermostat restarts with its setup hotspot": "Il termostato si riavvia con il suo hotspot di configurazione",
+    " (LED red)": " (LED rosso)",
+    " (LED blinking once per second)": " (LED che lampeggia una volta al secondo)",
+    ": connect to it to configure the WiFi again.": ": collegarsi per configurare di nuovo il WiFi.",
+    "Erase and restart": "Cancella e riavvia",
+    "Factory reset: the device is restarting in setup mode": "Reset di fabbrica: il dispositivo si riavvia in modalità configurazione",
+    "Firmware update": "Aggiornamento firmware",
+    "Upload a firmware built with ESPHome for <b>this</b> device: in the ESPHome dashboard ":
+        "Carica un firmware compilato con ESPHome per <b>questo</b> dispositivo: nella dashboard di ESPHome ",
+    "<i>Install \\u2192 Manual download \\u2192 OTA format</i> (<code>.ota.bin</code>, not the factory image). The relay is switched OFF during the update; ":
+        "<i>Install \\u2192 Manual download \\u2192 OTA format</i> (<code>.ota.bin</code>, non l'immagine factory). Durante l'aggiornamento il relè è OFF; ",
+    "the settings are kept.": "le impostazioni restano.",
+    "Restarting\\u2026 the page reloads by itself.": "Riavvio in corso\\u2026 la pagina si ricarica da sola.",
+    "Upload": "Carica",
+    "Choose a firmware file first": "Scegli prima un file firmware",
+    # settings backup
+    "Settings backup": "Backup delle impostazioni",
+    "Save every setting to a file on this computer, and load it back here or on another ":
+        "Salva tutte le impostazioni in un file su questo computer, per ricaricarle qui o su un altro ",
+    "thermostat: the three control profiles and the <b>weekly schedule</b> are included; passwords and WiFi are not. ":
+        "termostato: sono compresi i tre profili di regolazione e il <b>programma settimanale</b>; le password e il WiFi no. ",
+    "On another thermostat its MQTT client ID, topic prefix and MQTT server switch are kept.":
+        "Su un altro termostato restano il suo client ID MQTT, il prefisso dei topic e l'interruttore del server MQTT.",
+    "Download backup": "Scarica backup",
+    "Restore": "Ripristina",
+    "Restore from file": "Ripristina da file",
+    "A .json file saved with Download backup.": "Un file .json salvato con Scarica backup.",
+    "Choose a backup file first": "Scegli prima un file di backup",
+    "The file cannot be read": "Impossibile leggere il file",
+    "This is not a settings backup of the thermostat": "Questo file non \u00e8 un backup delle impostazioni del termostato",
+    "Restore ": "Ripristinare ",
+    " settings and ": " impostazioni e ",
+    " control profiles saved from ": " profili di regolazione salvati da ",
+    "a thermostat": "un termostato",
+    " on ": " il ",
+    "It comes from another thermostat: the MQTT client ID, topic prefix and MQTT server switch of this one are kept; ":
+        "Proviene da un altro termostato: di questo restano il client ID MQTT, il prefisso dei topic e l'interruttore del server MQTT; ",
+    "check the Ecowitt sensor and the MQTT broker afterwards. ": "dopo, controlla il sensore Ecowitt e il broker MQTT. ",
+    "It comes from another model: the settings this one does not have are skipped. ":
+        "Proviene da un altro modello: le impostazioni che questo non ha vengono saltate. ",
+    "The thermostat restarts at the end.": "Alla fine il termostato si riavvia.",
+    "Restore settings": "Ripristino delle impostazioni",
+    "Restoring\\u2026 ": "Ripristino\\u2026 ",
+    "Not restored: ": "Non ripristinate: ",
+    ". Try again.": ". Riprova.",
+    " settings could not be restored": " impostazioni non ripristinate",
+    "Settings restored": "Impostazioni ripristinate",
+    " (skipped here: ": " (saltate qui: ",
+    ". Restarting\\u2026 the page reloads by itself.": ". Riavvio in corso\\u2026 la pagina si ricarica da sola.",
+    "Backup saved: ": "Backup salvato: ",
+    " settings, ": " impostazioni, ",
+    " profiles": " profili",
+    "Choose a .bin firmware file": "Scegli un file firmware .bin",
+    "Update firmware": "Aggiorna il firmware",
+    "Upload ": "Caricare ",
+    " KB) and restart? ": " KB) e riavviare? ",
+    "The relay is switched OFF during the update. Do not close this page until it has finished.":
+        "Durante l'aggiornamento il relè è OFF. Non chiudere questa pagina fino alla fine.",
+    "Update": "Aggiorna",
+    "Uploading\\u2026": "Caricamento\\u2026",
+    "Uploading\\u2026 ": "Caricamento\\u2026 ",
+    "Writing and verifying the firmware\\u2026": "Scrittura e verifica del firmware\\u2026",
+    "Update done, the device is restarting": "Aggiornamento completato, il dispositivo si riavvia",
+    "Update failed: ": "Aggiornamento non riuscito: ",
+    "Upload completed, the device is restarting": "Caricamento completato, il dispositivo si riavvia",
+    "Upload error": "Errore di caricamento",
+    "Logs": "Log",
+    "Pause": "Pausa",
+    "Resume": "Riprendi",
+    "connecting\\u2026": "connessione\\u2026",
+    "Settings": "Impostazioni",
+    "Smart Thermostat \\u00b7 ESPHome": "Termostato Smart \\u00b7 ESPHome",
+    "Thermostat": "Termostato",
+}
+
+# exact code fragments of www/app.js (texts that depend on the context)
+UI_FRAGMENTS = [
+    ("document.documentElement.lang = 'en';", "document.documentElement.lang = 'it';"),
+    # home page: short labels on the heating / cooling buttons (the options keep the full names)
+    ("segmented(K.mode, [{ value: 'Heating', icon: 'flame', cls: 'heat' }, { value: 'Cooling', icon: 'snow', cls: 'cool' }])",
+     "segmented(K.mode, [{ value: 'Heating', label: 'Caldo', icon: 'flame', cls: 'heat' }, { value: 'Cooling', label: 'Freddo', icon: 'snow', cls: 'cool' }])"),
+    ("numberField(K.mqPort, 'Port', ", "numberField(K.mqPort, 'Porta', "),
+    ("textField(K.clientId, 'Client ID', 'Empty = device name.', 'automatic'),", "textField(K.clientId, 'Client ID', 'Empty = device name.', 'automatico'),"),
+    ("'Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.', 'automatic'),",
+     "'Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.', 'automatico'),"),
+    ("textField(K.user, 'Username', null, 'optional'),", "textField(K.user, 'Username', null, 'facoltativo'),"),
+    ("numberField(K.srvPort, 'Port', ", "numberField(K.srvPort, 'Porta', "),
+    ("(this thermostat does it by itself).', 'optional'),", "(this thermostat does it by itself).', 'facoltativo'),"),
+    ("return isNaN(u) ? 'inactive' : u.toFixed(1) + ' %';", "return isNaN(u) ? 'inattiva' : u.toFixed(1) + ' %';"),
+    ("dayHint.textContent = day === today ? 'today' : '';", "dayHint.textContent = day === today ? 'oggi' : '';"),
+    (": 'normal')", ": 'normale')"),
+    ("    if (s.indexOf('heating') === 0) return ['heating', 'flame'];\n    if (s.indexOf('cooling') === 0) return ['cooling', 'snow'];\n"
+     "    if (s.indexOf('fault') >= 0 || s.indexOf('overheat') >= 0) return ['fault', 'alert'];\n    if (s.indexOf('autotun') >= 0) return ['autotune', 'tune'];\n"
+     "    if (s === 'off') return ['', 'power'];",
+     "    if (s.indexOf('riscald') === 0) return ['heating', 'flame'];\n    if (s.indexOf('raffredd') === 0) return ['cooling', 'snow'];\n"
+     "    if (s.indexOf('guasto') >= 0 || s.indexOf('surriscald') >= 0) return ['fault', 'alert'];\n    if (s.indexOf('auto-tune') >= 0) return ['autotune', 'tune'];\n"
+     "    if (s === 'spento') return ['', 'power'];"),
+    ("(pt ? (pt.indexOf('abs') === 0 ? ' (abs.)' : ' (rel.)') : '')", "(pt ? (pt.indexOf('ass') === 0 ? ' (abs.)' : ' (rel.)') : '')"),
+]
+
+# ------------------------------------------------ mock device and tests --
+# texts of the mock device and of the UI tests (exact contents of string literals)
+MOCK = {
+    "Connected to 192.168.1.10:1883": "Connesso a 192.168.1.10:1883",
+    "NTP synchronized (pool.ntp.org)": "Sincronizzato via NTP (pool.ntp.org)",
+    "Receiving on port 8080 (GW3000A_V1.2.5)": "Ricezione sulla porta 8080 (GW3000A_V1.2.5)",
+    "Sun 22 Nov 2026 12:30": "Dom 22 nov 2026 12:30",
+    "Smart Thermostat a1b2c3": "Termostato Smart a1b2c3",
+    "shorter than 120 seconds": "minore di 120 secondi",
+    "shorter than 300 seconds": "minore di 300 secondi",
+    "heating active \\u00b7 relay + MQTT": "riscaldamento \\u00b7 rel\u00e8 + MQTT",
+    "heating active \\u00b7 MQTT only": "riscaldamento \\u00b7 solo MQTT",
+    "Custom \\u00b7 band": "Personalizzato \\u00b7 banda",
+    "Heat pump|Boiler|Custom": "Pompa di calore|Caldaia|Personalizzato",
+    "Relay|MQTT|Relay + MQTT": "Rel\u00e8|MQTT|Rel\u00e8 + MQTT",
+    "maximum": "massimo",
+    "max_rise": "salita_massima",
+    "cycles": "cicli",
+    "1017.9 hPa (abs.)": "1017.9 hPa (ass.)",
+    "ltitude": "ltitudine",
+    "Altitude is 0 m": "L'altitudine \u00e8 0 m",
+    "3 cycles, the first one discarded": "3 cicli, il primo scartato",
+    "each cycle up to 16 h": "ogni ciclo fino a 16 h",
+    "today": "oggi",
+    "3 hours selected": "3 ore selezionate",
+    "24 hours selected": "24 ore selezionate",
+    "Restarting": "Riavvio in corso",
+    "MQTT / Ecowitt source is not delivering": "MQTT / Ecowitt selezionata non fornisce dati",
+    "Running on port 1883 - 4 of 16 clients": "In funzione sulla porta 1883 - 4 di 16 client",
+    "smart-thermostat-a1b2c3 (local), GW3000A (192.168.1.40), ": "smart-thermostat-a1b2c3 (locale), GW3000A (192.168.1.40), ",
+    "broker 192.168.1.57, port 1883": "broker 192.168.1.57, porta 1883",
+    "Error: cannot listen on port 80 (used by the web UI)": "Errore: impossibile ascoltare sulla porta 80 (usata dalla WebUI)",
+    "(inverted)": "(invertito)",
+    "Relay|MQTT|Relay + MQTT|OpenTherm": "Rel\u00e8|MQTT|Rel\u00e8 + MQTT|OpenTherm",
+    "flow 44.5": "mandata 44.5",
+    "LED red": "LED rosso",
+    "LED blinking once per second": "LED che lampeggia una volta al secondo",
+}
+# texts of the C++ tests
+CPP_TEST = {
+    "MQTT, sea level (300 m)": "MQTT, livello del mare (300 m)",
+    "MQTT, sea level (altitude 0 m: not reduced)": "MQTT, livello del mare (altitudine 0 m: non ridotta)",
+    "of %d measured": "di %d misurato",
+    "did not rise above setpoint + band within 2 h": "non \u00e8 salita sopra setpoint + banda entro 2 h",
+    "did not fall below setpoint - band within 3 h (relay OFF)": "non \u00e8 scesa sotto setpoint - banda entro 3 h (rel\u00e8 OFF)",
+    "within 24 h": "entro 24 h",
+    "Clock not synchronized": "Orologio non sincronizzato",
+    "Program 17.0": "Programma 17.0",
+    "Program 40.0": "Programma 40.0",
+    "until Mon 06:00": "fino a Lun 06:00",
+    "Override 19.0": "Modifica manuale 19.0",
+    "Paused": "Sospeso",
+    "Program 19.0 \u00b0C (all week)": "Programma 19.0 \u00b0C (tutta la settimana)",
+    "Program 19.0 °C (all week)": "Programma 19.0 °C (tutta la settimana)",
+    "Connected": "Connesso",
+    "Error: no custom CA": "Errore: nessuna CA personalizzata",
+    "Listening on port 8080": "In ascolto sulla porta 8080",
+    "Receiving on port 8080 (GW3000A_V1.2.5)": "Ricezione sulla porta 8080 (GW3000A_V1.2.5)",
+}
+TEST_PY_FRAGMENTS = {
+    "tests/mock_esphome.py": [
+        ('[f"External CH{i} (temp{i}f)" for i in range(1, 9)]', '[f"Esterno CH{i} (temp{i}f)" for i in range(1, 9)]'),
+        ('for _i, _d in enumerate(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]):',
+         'for _i, _d in enumerate(["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]):'),
+        ('txt("Schedule " + _d,', 'txt("Programma " + _d,'),
+    ],
+    "tests/ui_test.py": [
+        ('any("hysteresis" in l["path"].lower()', 'any("isteresi" in l["path"].lower()'),
+        ('check("output" in tiles.lower() and', 'check("uscita" in tiles.lower() and'),
+        ("""page.click(".seg button:has-text('Cooling')")""", """page.click(".seg button:has-text('Freddo')")"""),
+        ('"status" in urllib.parse.unquote(l["path"]).lower() and "led"', '"stato" in urllib.parse.unquote(l["path"]).lower() and "led"'),
+        ('"factory_reset" in l["path"].lower()', '"reset_di_fabbrica" in l["path"].lower()'),
+        ('check(any("autotune" in l["path"].lower() and l["matched"] for l in server_log()), "autotune start POST")',
+         'check(any("auto-tune" in l["path"].lower() and l["matched"] for l in server_log()), "autotune start POST")'),
+        ('startswith("/text/schedule") and days[d1].lower() in', 'startswith("/text/programma") and days[d1].lower()[:3] in'),
+        ('any(days[d].lower() in p for p in newl)', 'any(days[d].lower()[:3] in p for p in newl)'),
+        ('check("GW3000A (192.168.1.40)" in st and "(local)" in st,', 'check("GW3000A (192.168.1.40)" in st and "(locale)" in st,'),
+        ('check(any("inverted" in urllib.parse.unquote(l["path"]).lower()', 'check(any("invertito" in urllib.parse.unquote(l["path"]).lower()'),
+        ("""sport = srv.locator(".field:has(.fl:text-is('Port')) input")""", """sport = srv.locator(".field:has(.fl:text-is('Porta')) input")"""),
+        ('check(any("maximum" in urllib.parse.unquote(l["path"]).lower() and "flow" in urllib.parse.unquote(l["path"]).lower()',
+         'check(any("massima" in urllib.parse.unquote(l["path"]).lower() and "mandata" in urllib.parse.unquote(l["path"]).lower()'),
+        ('check("flame on" in ot and "heating" in ot,', 'check("flame on" in ot and "riscaldamento" in ot,'),
+    ],
+}
+TEST_CPP_FRAGMENTS = {}

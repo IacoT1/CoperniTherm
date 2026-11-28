@@ -1,0 +1,2557 @@
+# =============================================================================
+#  THERMOSTAT-M5 - ESPHome firmware
+#  Board : M5Stack AtomS3 Lite (C124, ESP32-S3FN8) - 8 MB flash, no PSRAM
+#          sensor M5Stack ENV III (U001-C) on the Grove port
+#  Same features, web UI and helper component as smart-thermostat.yaml;
+#  only the hardware mapping differs.
+#  ---------------------------------------------------------------------------
+#  * Open WiFi hotspot + captive portal for first setup (LED red)
+#  * Modern custom web UI (www/app.js + www/app.css, embedded in the firmware)
+#  * Sensor: M5Stack ENV III (SHT30 + QMP6988 on I2C), an MQTT JSON topic or
+#    an Ecowitt gateway (MQTT, key=value payload in degF / inHg), with
+#    automatic fallback to the ENV III when the remote data stops arriving;
+#    temperature, humidity and atmospheric pressure
+#  * Hysteresis or PID control (with relay auto-tune), heating or cooling
+#  * Runtime-configurable MQTT broker / credentials / TLS / topic prefix with
+#    dedicated custom topics; Home Assistant via the native ESPHome API
+#  * Built-in MQTT server (broker, up to 16 clients) for multi-zone houses
+#    without one; relay logic selectable (normal / inverted)
+#  * Physical factory-reset button, on-board WS2812 diagnostic LED
+# =============================================================================
+
+substitutions:
+  name: thermostat-m5
+  friendly_name: Thermostat M5
+
+  # ---- pins (M5Stack AtomS3 Lite) -------------------------------------------
+  i2c_sda_pin: GPIO2               # Grove port: I2C_SDA
+  i2c_scl_pin: GPIO1               # Grove port: I2C_SCL
+  relay_pin: GPIO39                # header pin G39
+  relay_inverted: "false"          # "true" for active-low relay modules
+  reset_button_pin: GPIO5          # header pin G5, push button to GND (internal pull-up)
+                                   # (the front button of the AtomS3 Lite is GPIO41)
+  opentherm_in_pin: GPIO7          # header pin G7: OpenTherm adapter OUT (see README, OpenTherm)
+  opentherm_out_pin: GPIO8         # header pin G8: OpenTherm adapter IN
+  status_led_pin: GPIO35           # on-board WS2812
+  status_led_channel_colors: GRB   # WS2812 order (use RGB if red and green look swapped)
+  status_led_brightness: "60%"
+
+  # ---- sensor: M5Stack ENV III (U001-C) = SHT30 + QMP6988 -------------------
+  sht3x_address: "0x44"            # SHT30 (temperature / humidity)
+  qmp6988_address: "0x70"          # QMP6988 (atmospheric pressure)
+  sht3x_update_interval: 10s       # used for both chips
+  sht3x_timeout_ms: "35000"        # local data older than this = not available
+
+  # ---- limits --------------------------------------------------------------
+  setpoint_min: "5"
+  setpoint_max: "90"               # absolute ceiling; the working maximum is the "Setpoint maximum" setting
+  default_time_zone: "CET-1CEST,M3.5.0,M10.5.0/3"   # POSIX TZ string (Europe/Rome)
+  factory_reset_hold: 5s           # hold time of the physical reset button
+  source_index_offset: "0"         # first option of "Temperature source" = ENV III
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true
+  comment: "Thermostat M5 (AtomS3 Lite) - ENV III / MQTT sensor, hysteresis / PID"
+  project:
+    name: "custom.thermostat-m5"
+    version: "1.10.1"
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: id(relay_out).set_inverted(id(relay_logic_inverted).state);
+        - output.turn_off: relay_out
+        - light.turn_on:
+            id: status_led
+            brightness: ${status_led_brightness}
+            effect: "Status"
+        - lambda: |-
+            tstat::controller().begin(millis());
+            id(ot_flow_setpoint).publish_state(0);  // OpenTherm: heating off until the first control step
+            #ifdef ESPHOME_PROJECT_VERSION
+            id(fw_project_version).publish_state(ESPHOME_PROJECT_VERSION);  // esphome: project: version
+            #endif
+        - script.execute: mqtt_server_apply
+        - script.execute: mqtt_apply
+    - priority: -100               # every entity restored: load the control profiles
+      then:
+        - lambda: |-
+            auto &pb = tstat::profiles();
+            pb.restore(tstat::PROFILE_HEAT_PUMP, id(profile_data_heat_pump).state);
+            pb.restore(tstat::PROFILE_BOILER, id(profile_data_boiler).state);
+            pb.restore(tstat::PROFILE_CUSTOM, id(profile_data_custom).state);
+            id(profile_apply).execute((int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM));
+  on_shutdown:
+    - then:
+        - output.turn_off: relay_out
+
+esp32:
+  board: esp32-s3-devkitc-1        # AtomS3 Lite: ESP32-S3FN8 (no PSRAM)
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+# Local helper component: control core, MQTT bridge (components/tstat/)
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [tstat]
+
+tstat:
+  mqtt_server_max_clients: 16      # built-in MQTT server: clients accepted (1-16)
+
+# OpenTherm master for modulating boilers, through an adapter such as Ihor
+# Melnyk's OpenTherm Adapter (its OUT to opentherm_in_pin, its IN to
+# opentherm_out_pin). Used when the Output of the active control profile is
+# "OpenTherm": the PID gives the flow temperature. Otherwise, or without an
+# adapter, the boiler is sent setpoint 0 = central heating off.
+opentherm:
+  in_pin:
+    number: ${opentherm_in_pin}
+    mode:
+      input: true
+      pullup: true                 # without an adapter the input does not float
+  out_pin: ${opentherm_out_pin}
+  t_set: ot_flow_setpoint          # flow setpoint computed by the thermostat
+  ch_enable: true                  # gated by the switch ot_ch_enable and by setpoint 0
+  dhw_enable: true                 # hot water of combi boilers stays with the boiler
+  before_process_response:
+    - lambda: |-
+        id(ot_last_rx) = millis() | 1;
+        // A reading the boiler does not support comes back as Unknown-DataId (7) or
+        // Data-Invalid (6) with a meaningless value: the hub does not check the type,
+        // so the id is moved to 255 (no handler) and the sensor is emptied.
+        if (x.id != 0 && (x.type == 6 || x.type == 7)) {
+          sensor::Sensor *s = x.id == 25 ? id(ot_boiler_temperature) : x.id == 28 ? id(ot_boiler_return)
+                            : x.id == 17 ? id(ot_modulation) : nullptr;
+          if (s != nullptr && !std::isnan(s->state)) s->publish_state(NAN);
+          x.id = 255;
+        }
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG   # serial log on the USB-C port (native USB)
+  logs:
+    opentherm: ERROR               # no adapter: no log noise (see "OpenTherm status")
+    sensor: INFO
+    text_sensor: INFO
+    binary_sensor: INFO
+    light: INFO
+    sht3xd: INFO
+    qmp6988: INFO
+
+# Home Assistant native API (independent from the custom MQTT topics)
+api:
+  encryption:
+    key: !secret api_encryption_key_m5
+  reboot_timeout: 0s               # never reboot if Home Assistant is absent
+
+ota:
+  - platform: esphome
+    encryption:                    # Noise encryption, reuses the API key above
+    on_begin:
+      - lambda: id(ota_in_progress) = true;
+      - output.turn_off: relay_out
+    on_end:
+      - lambda: id(ota_in_progress) = false;
+    on_error:
+      - lambda: id(ota_in_progress) = false;
+  # Firmware upload from the web UI (Settings -> Firmware update) or with
+  # `esphome upload <file>.yaml --ota-platform web_server`.
+  # It is NOT covered by the encryption above: anyone on the LAN can upload a
+  # firmware, unless `auth:` is enabled under web_server (recommended if the
+  # network is not trusted). To disable it, delete this platform.
+  - platform: web_server
+    on_begin:
+      - lambda: id(ota_in_progress) = true;
+      - output.turn_off: relay_out
+    on_end:
+      - lambda: id(ota_in_progress) = false;
+    on_error:
+      - lambda: id(ota_in_progress) = false;
+
+# No network is configured at build time: the device starts an OPEN hotspot
+# named "<name>-xxxxxx" with a captive portal.  Once the credentials are saved
+# and the connection succeeds, the hotspot is switched off automatically.
+wifi:
+  ap:                              # open hotspot (no password), SSID = device name
+    ap_timeout: 90s                # hotspot re-appears if the saved network is lost
+  reboot_timeout: 0s
+  power_save_mode: none           # radio always on (fastest response)
+  on_connect:
+    - lambda: |-
+        tstat::mqtt().set_network_ready(true);
+        tstat::ecowitt_http().set_network_ready(true);
+        tstat::broker().set_network_ready(true);
+        tstat::rtc().set_network_ready(true);
+  on_disconnect:
+    - logger.log:
+        level: WARN
+        format: "WiFi disconnected - control keeps running locally"
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  js_url: ""                       # do not load the default UI from the internet
+  js_include: "www/app.js"         # custom UI, embedded in the firmware
+  css_include: "www/app.css"
+  log: true
+  # auth:                          # optional login for the web UI
+  #   username: admin
+  #   password: !secret web_password
+
+i2c:
+  id: bus_i2c
+  sda: ${i2c_sda_pin}
+  scl: ${i2c_scl_pin}
+  scan: true
+  frequency: 100kHz
+
+globals:
+  - id: ot_last_rx                 # millis() of the last OpenTherm response (0 = none)
+    type: uint32_t
+    initial_value: "0"
+  - id: reset_hold_start
+    type: uint32_t
+    initial_value: "0"
+  - id: factory_reset_pending
+    type: bool
+    initial_value: "false"
+  - id: ota_in_progress
+    type: bool
+    initial_value: "false"
+
+# ----------------------------------------------------------------- outputs --
+output:
+  - platform: gpio
+    id: relay_out
+    pin:
+      number: ${relay_pin}
+      inverted: ${relay_inverted}
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: status_led
+    name: "Status LED strip"
+    internal: true
+    pin: ${status_led_pin}
+    num_leds: 1
+    chipset: ws2812
+    channel_colors: ${status_led_channel_colors}
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    effects:
+      - addressable_lambda:
+          name: "Status"
+          update_interval: 50ms
+          lambda: |-
+            if (!id(status_led_enabled).state) {   // LED disabled from the web UI / HA / MQTT
+              it[0] = Color(0, 0, 0);
+              return;
+            }
+            const uint32_t now = millis();
+            auto &ctl = tstat::controller();
+            tstat::LedInputs in;
+            in.factory_reset = id(factory_reset_pending);
+            in.reset_holding = id(reset_hold_start) != 0 && (now - id(reset_hold_start)) > 1000;
+            in.ota = id(ota_in_progress);
+            in.ap = captive_portal::global_captive_portal != nullptr &&
+                    captive_portal::global_captive_portal->is_active();
+            in.wifi = wifi::global_wifi_component->is_connected();
+            in.starting = ctl.starting();
+            in.fault = ctl.fault();
+            in.autotune = ctl.tune.running();
+            in.enabled = id(thermostat_enabled).state;
+            in.relay = ctl.relay();
+            in.pid = id(control_algorithm).active_index().value_or(0) == 1;
+            in.fallback = tstat::last_source().src == tstat::ACTIVE_SHT3X_FALLBACK;
+            in.mqtt_problem = tstat::mqtt().problem();
+            const tstat::RGB c = tstat::led_color(now, in);
+            it[0] = Color(c.r, c.g, c.b);
+
+# ----------------------------------------------------------------- sensors --
+sensor:
+  # ---- OpenTherm boiler -------------------------------------------------
+  - platform: template
+    id: ot_flow_setpoint           # sent to the boiler (0 = central heating off)
+    name: "Flow setpoint"
+    icon: mdi:water-thermometer
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: opentherm
+    t_boiler:
+      id: ot_boiler_temperature
+      name: "Boiler flow temperature"
+    t_ret:
+      id: ot_boiler_return
+      name: "Boiler return temperature"
+    rel_mod_level:
+      id: ot_modulation
+      name: "Boiler modulation"
+
+  - platform: sht3xd
+    id: sht3x
+    address: ${sht3x_address}
+    update_interval: ${sht3x_update_interval}
+    temperature:
+      id: sht_temperature
+      name: "SHT3x temperature"
+      entity_category: diagnostic
+      accuracy_decimals: 2
+      on_value:
+        - lambda: tstat::sources().sht_temperature(x, millis());
+    humidity:
+      id: sht_humidity
+      name: "SHT3x humidity"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+      on_value:
+        - lambda: tstat::sources().sht_humidity(x, millis());
+
+  - platform: qmp6988
+    address: ${qmp6988_address}
+    update_interval: ${sht3x_update_interval}
+    pressure:
+      id: qmp_pressure
+      name: "QMP6988 pressure"
+      entity_category: diagnostic
+      accuracy_decimals: 1
+      on_value:
+        - lambda: tstat::sources().local_pressure(x, millis());
+
+  - platform: template
+    id: temperature
+    name: "Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+
+  - platform: template
+    id: humidity
+    name: "Humidity"
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: pressure
+    name: "Pressure"
+    unit_of_measurement: "hPa"
+    device_class: atmospheric_pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: mqtt_sensor_temperature
+    name: "MQTT sensor temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 2
+    update_interval: never
+
+  - platform: template
+    id: mqtt_sensor_humidity
+    name: "MQTT sensor humidity"
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: mqtt_sensor_pressure
+    name: "MQTT sensor pressure"
+    unit_of_measurement: "hPa"
+    device_class: atmospheric_pressure
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: ecowitt_temperature
+    name: "Ecowitt temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 2
+    update_interval: never
+
+  - platform: template
+    id: ecowitt_humidity
+    name: "Ecowitt humidity"
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: template
+    id: ecowitt_pressure
+    name: "Ecowitt pressure"
+    unit_of_measurement: "hPa"
+    device_class: atmospheric_pressure
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: schedule_setpoint
+    name: "Schedule setpoint"
+    icon: mdi:calendar-clock
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    id: pid_output
+    name: "PID output"
+    unit_of_measurement: "%"
+    icon: mdi:gauge
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: wifi_signal
+    id: wifi_rssi
+    name: "WiFi signal"
+    entity_category: diagnostic
+    update_interval: 30s
+
+  - platform: uptime
+    id: uptime_s
+    name: "Uptime"
+    entity_category: diagnostic
+    update_interval: 60s
+
+binary_sensor:
+  - platform: opentherm
+    flame_on:
+      id: ot_flame
+      name: "Boiler flame"
+    ch_active:
+      id: ot_ch_active
+      name: "Boiler heating"
+    dhw_active:
+      id: ot_dhw_active
+      name: "Boiler hot water"
+    fault_indication:
+      id: ot_fault
+      name: "Boiler fault"
+
+  - platform: template
+    id: relay_state                # physical relay (see "Output" of the control profile)
+    name: "Relay"
+    device_class: running
+    icon: mdi:electric-switch
+
+  # controller output (heating / cooling requested, after the minimum times),
+  # whichever output the control profile uses
+  - platform: template
+    id: output_active
+    name: "Output active"
+    device_class: running
+    icon: mdi:power
+
+  - platform: template
+    id: sensor_fault
+    name: "Sensor fault"
+    device_class: problem
+    entity_category: diagnostic
+
+  - platform: template
+    id: mqtt_connected
+    name: "MQTT connected"
+    device_class: connectivity
+    entity_category: diagnostic
+
+  # Physical button: hold for ${factory_reset_hold} -> factory reset + reboot
+  - platform: gpio
+    id: reset_button
+    name: "Reset button"
+    internal: true
+    pin:
+      number: ${reset_button_pin}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+    on_press:
+      - lambda: id(reset_hold_start) = millis() | 1;
+      - script.execute: reset_hold
+    on_release:
+      - lambda: id(reset_hold_start) = 0;
+      - script.stop: reset_hold
+
+text_sensor:
+  - platform: template
+    id: ot_status
+    name: "OpenTherm status"
+    icon: mdi:water-boiler
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: status_text
+    name: "Status"
+    icon: mdi:thermostat
+    update_interval: never
+
+  - platform: template
+    id: active_sensor
+    name: "Active sensor"
+    icon: mdi:thermometer-check
+    update_interval: never
+
+  - platform: template
+    id: pressure_source
+    name: "Pressure source"
+    icon: mdi:gauge
+    update_interval: never
+
+  - platform: template
+    id: ecowitt_http_status
+    name: "Ecowitt HTTP status"
+    icon: mdi:web
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: schedule_status
+    name: "Schedule status"
+    icon: mdi:calendar-clock
+    update_interval: never
+
+  - platform: template
+    id: time_status
+    name: "Time status"
+    icon: mdi:clock-check-outline
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: device_time
+    name: "Device time"
+    icon: mdi:clock-outline
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: autotune_status
+    name: "Autotune status"
+    icon: mdi:tune-variant
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: mqtt_status
+    name: "MQTT status"
+    icon: mdi:lan-connect
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: mqtt_active_prefix
+    name: "MQTT active prefix"
+    icon: mdi:folder-network
+    entity_category: diagnostic
+    update_interval: never
+
+  # built-in MQTT server: state and connected clients
+  - platform: template
+    id: mqtt_server_status
+    name: "MQTT server status"
+    icon: mdi:server
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: mqtt_server_clients
+    name: "MQTT server clients"
+    icon: mdi:account-network
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: wifi_info
+    ip_address:
+      id: ip_address
+      name: "IP address"
+      entity_category: diagnostic
+    ssid:
+      id: wifi_ssid
+      name: "WiFi SSID"
+      entity_category: diagnostic
+    mac_address:
+      id: mac_address
+      name: "MAC address"
+      entity_category: diagnostic
+
+  - platform: version
+    id: fw_version
+    name: "ESPHome version"
+    hide_timestamp: true
+    entity_category: diagnostic
+  - platform: template
+    id: fw_project_version
+    name: "Firmware version"         # version of this project (esphome: project: version)
+    icon: mdi:tag
+    entity_category: diagnostic
+
+# ---------------------------------------------------------------- controls --
+switch:
+  # central heating enable sent to the boiler: driven by the control loop
+  - platform: opentherm
+    ch_enable:
+      id: ot_ch_enable
+      name: "OpenTherm heating enable"
+      internal: true
+      restore_mode: ALWAYS_OFF
+
+  - platform: template
+    id: thermostat_enabled
+    name: "Thermostat"
+    icon: mdi:power
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: state_changed
+    on_turn_off:
+      - script.execute: state_changed
+
+  - platform: template
+    id: status_led_enabled
+    name: "Status LED"
+    icon: mdi:led-on
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON    # back on after a factory reset (WiFi setup)
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: sea_level_local
+    name: "Sea level pressure local"
+    icon: mdi:image-filter-hdr
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF   # reduce the ENV III (QMP6988) pressure to sea level
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: sea_level_mqtt
+    name: "Sea level pressure MQTT"
+    icon: mdi:image-filter-hdr
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF   # reduce the MQTT sensor pressure to sea level
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: mqtt_enabled
+    name: "MQTT enabled"
+    icon: mdi:lan
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: mqtt_apply
+    on_turn_off:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_verify_hostname
+    name: "MQTT verify hostname"
+    icon: mdi:certificate
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - script.execute: mqtt_apply
+    on_turn_off:
+      - script.execute: mqtt_apply
+
+  # Ecowitt gateway "Customized" upload (protocol Ecowitt) received directly over HTTP
+  - platform: template
+    id: ecowitt_http_enabled
+    name: "Ecowitt HTTP"
+    icon: mdi:web
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  # retain flag of the state / config / status topics (event is never retained)
+  - platform: template
+    id: mqtt_retain
+    name: "MQTT retain"
+    icon: mdi:pin
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - script.execute: mqtt_apply
+    on_turn_off:                   # the topics retained so far are deleted from the broker
+      - script.execute: mqtt_apply
+
+  # Built-in MQTT server (broker) for houses without one: enable it on ONE
+  # thermostat; the Ecowitt gateway and the other thermostats connect to it,
+  # this thermostat connects to itself (127.0.0.1)
+  - platform: template
+    id: mqtt_server_enabled
+    name: "MQTT server"
+    icon: mdi:server-network
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: mqtt_server_apply
+    on_turn_off:
+      - script.execute: mqtt_server_apply
+
+  # Relay logic. Off: the contact closes when heating / cooling is requested.
+  # On: the contact opens on request (normally-open zone valves, which close
+  # when powered, or normally-closed wiring). Every "relay off" of the firmware
+  # (faults, boot, OTA) follows it; the "Relay" entity always shows the request.
+  - platform: template
+    id: relay_logic_inverted
+    name: "Relay inverted"
+    icon: mdi:swap-horizontal
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: id(relay_out).set_inverted(true);
+      - script.execute: config_changed
+    on_turn_off:
+      - lambda: id(relay_out).set_inverted(false);
+      - script.execute: config_changed
+
+number:
+  # OpenTherm: range of the flow temperature (PID output 0 % -> minimum, 100 % -> maximum)
+  - platform: template
+    id: flow_temp_min
+    name: "Flow temperature minimum"
+    icon: mdi:thermometer-low
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    min_value: 10
+    max_value: 80
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: flow_temp_max
+    name: "Flow temperature maximum"
+    icon: mdi:thermometer-high
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+    min_value: 20
+    max_value: 90
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # ---- main ----------------------------------------------------------------
+  - platform: template
+    id: setpoint
+    name: "Setpoint"
+    icon: mdi:thermometer
+    unit_of_measurement: "°C"
+    device_class: temperature
+    optimistic: true
+    restore_value: true
+    initial_value: 20.0
+    min_value: ${setpoint_min}
+    max_value: ${setpoint_max}
+    step: 0.1
+    mode: box
+    on_value:
+      - lambda: |-
+          const float lim = id(setpoint_limit).state;  // "Setpoint maximum"
+          if (!std::isnan(lim) && x > lim + 0.001f) id(setpoint).make_call().set_value(lim).perform();
+      - script.execute: state_changed
+
+  # working maximum of the setpoint: 35 °C for rooms, up to 90 °C for water
+  # temperatures (e.g. a buffer tank); program values above it are capped
+  - platform: template
+    id: setpoint_limit
+    name: "Setpoint maximum"
+    icon: mdi:thermometer-chevron-up
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 35
+    min_value: 10
+    max_value: ${setpoint_max}
+    step: 1
+    mode: box
+    on_value:
+      - lambda: |-
+          if (id(setpoint).state > x + 0.001f) id(setpoint).make_call().set_value(x).perform();
+          tstat::chrono().reapply();
+      - script.execute: config_changed
+
+  # ---- control -------------------------------------------------------------
+  - platform: template
+    id: hysteresis
+    name: "Hysteresis"
+    icon: mdi:arrow-expand-vertical
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.5
+    min_value: 0.1
+    max_value: 5.0
+    step: 0.1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: pid_kp
+    name: "PID Kp"
+    icon: mdi:alpha-p-box-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.5
+    min_value: 0.0
+    max_value: 100.0
+    step: 0.0001
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: pid_ki
+    name: "PID Ki"
+    icon: mdi:alpha-i-box-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0005
+    min_value: 0.0
+    max_value: 1.0
+    step: 0.000001
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: pid_kd
+    name: "PID Kd"
+    icon: mdi:alpha-d-box-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: 0.0
+    max_value: 10000.0
+    step: 0.01
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: pid_cycle_time
+    name: "PID cycle time"
+    icon: mdi:timer-sync-outline
+    unit_of_measurement: "min"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 10
+    min_value: 1
+    max_value: 60
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: autotune_noise_band
+    name: "Autotune noise band"
+    icon: mdi:sine-wave
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.2
+    min_value: 0.05
+    max_value: 2.0
+    step: 0.05
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # longest wait for the temperature to rise above setpoint + band / to fall
+  # below setpoint - band during the auto-tune; the test fails beyond it
+  - platform: template
+    id: autotune_max_rise
+    name: "Autotune max rise time"
+    icon: mdi:timer-arrow-up-outline
+    unit_of_measurement: "h"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 1
+    max_value: 24
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: autotune_max_fall
+    name: "Autotune max fall time"
+    icon: mdi:timer-arrow-down-outline
+    unit_of_measurement: "h"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 1
+    max_value: 24
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # oscillation cycles averaged for the result (one more is run first and discarded)
+  - platform: template
+    id: autotune_cycles
+    name: "Autotune cycles"
+    icon: mdi:repeat
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 3
+    min_value: 1
+    max_value: 5
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: minimum_on_time
+    name: "Minimum on time"
+    icon: mdi:timer-play-outline
+    unit_of_measurement: "s"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+    min_value: 0
+    max_value: 1800
+    step: 10
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: minimum_off_time
+    name: "Minimum off time"
+    icon: mdi:timer-pause-outline
+    unit_of_measurement: "s"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+    min_value: 0
+    max_value: 1800
+    step: 10
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # ---- sensor ----------------------------------------------------------------
+  - platform: template
+    id: mqtt_sensor_timeout
+    name: "MQTT sensor timeout"
+    icon: mdi:timer-alert-outline
+    unit_of_measurement: "s"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 120
+    min_value: 30
+    max_value: 3600
+    step: 10
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: sht3x_temperature_offset
+    name: "SHT3x temperature offset"
+    icon: mdi:thermometer-plus
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -10.0
+    max_value: 10.0
+    step: 0.1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: sht3x_humidity_offset
+    name: "SHT3x humidity offset"
+    icon: mdi:water-plus
+    unit_of_measurement: "%"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -30.0
+    max_value: 30.0
+    step: 0.1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: mqtt_temperature_offset
+    name: "MQTT temperature offset"
+    icon: mdi:thermometer-plus
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -10.0
+    max_value: 10.0
+    step: 0.1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: mqtt_humidity_offset
+    name: "MQTT humidity offset"
+    icon: mdi:water-plus
+    unit_of_measurement: "%"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -30.0
+    max_value: 30.0
+    step: 0.1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # ---- pressure -------------------------------------------------------------
+  - platform: template
+    id: altitude_m
+    name: "Altitude"
+    icon: mdi:altimeter
+    unit_of_measurement: "m"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: -500
+    max_value: 5000
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ecowitt_http_port
+    name: "Ecowitt HTTP port"
+    icon: mdi:web
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 8080
+    min_value: 1
+    max_value: 65535
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # ---- MQTT -----------------------------------------------------------------
+  - platform: template
+    id: mqtt_port
+    name: "MQTT port"
+    icon: mdi:numeric
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1883
+    min_value: 1
+    max_value: 65535
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_publish_interval
+    name: "MQTT publish interval"
+    icon: mdi:timer-outline
+    unit_of_measurement: "s"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    min_value: 5
+    max_value: 3600
+    step: 5
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: mqtt_server_port
+    name: "MQTT server port"
+    icon: mdi:numeric
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1883
+    min_value: 1
+    max_value: 65535
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: mqtt_server_apply
+
+select:
+  - platform: template
+    id: operating_mode
+    name: "Operating mode"
+    icon: mdi:sun-snowflake-variant
+    optimistic: true
+    restore_value: true
+    options:
+      - "Heating"
+      - "Cooling"
+    initial_option: "Heating"
+    on_value:
+      - script.execute: state_changed
+
+  - platform: template
+    id: control_algorithm
+    name: "Control algorithm"
+    icon: mdi:chart-bell-curve-cumulative
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - "Hysteresis"
+      - "PID"
+    initial_option: "Hysteresis"
+    on_value:
+      - script.execute: state_changed
+
+  # control profile: each one keeps algorithm, hysteresis, PID values, minimum
+  # times, auto-tune options and output (stored in the profile_data_* texts);
+  # the entities always show the active profile
+  - platform: template
+    id: control_profile
+    name: "Control profile"
+    icon: mdi:tune-variant
+    optimistic: true
+    restore_value: true
+    options:                       # order matters: Heat pump / Boiler / Custom
+      - "Heat pump"
+      - "Boiler"
+      - "Custom"
+    initial_option: "Custom"
+    on_value:
+      - lambda: |-
+          if (tstat::profiles().ready()) id(profile_apply).execute((int) i);
+      - script.execute: state_changed
+
+  # where the controller output goes: the relay, the "relay" MQTT topic, or both
+  - platform: template
+    id: output_route
+    name: "Output"
+    icon: mdi:call-split
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:                       # order matters
+      - "Relay"
+      - "MQTT"
+      - "Relay + MQTT"
+      - "OpenTherm"
+    initial_option: "Relay + MQTT"
+    on_value:
+      - lambda: |-
+          // OpenTherm modulates the boiler: it always works with the PID
+          if ((int) i == tstat::OUT_OPENTHERM && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
+            id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
+      - script.execute: state_changed
+
+  - platform: template
+    id: temperature_source
+    name: "Temperature source"
+    icon: mdi:thermometer-lines
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:                       # order matters: ENV III / MQTT JSON / Ecowitt
+      - "ENV III (SHT30 + QMP6988)"
+      - "MQTT (JSON)"
+      - "Ecowitt"
+    initial_option: "ENV III (SHT30 + QMP6988)"
+    on_value:
+      - script.execute: config_changed
+
+  # Manual = setpoint set by hand; Schedule = weekly program (Schedule page)
+  - platform: template
+    id: setpoint_mode
+    name: "Setpoint mode"
+    icon: mdi:calendar-clock
+    optimistic: true
+    restore_value: true
+    options:                       # order matters
+      - "Manual"
+      - "Schedule"
+    initial_option: "Manual"
+    on_value:
+      - script.execute: state_changed
+
+  - platform: template
+    id: ecowitt_sensor
+    name: "Ecowitt sensor"
+    icon: mdi:weather-partly-cloudy
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:                       # order matters (index = Ecowitt channel)
+      - "Gateway (tempinf)"
+      - "External CH1 (temp1f)"
+      - "External CH2 (temp2f)"
+      - "External CH3 (temp3f)"
+      - "External CH4 (temp4f)"
+      - "External CH5 (temp5f)"
+      - "External CH6 (temp6f)"
+      - "External CH7 (temp7f)"
+      - "External CH8 (temp8f)"
+      - "Outdoor array (tempf)"
+    initial_option: "Gateway (tempinf)"
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ecowitt_pressure_type
+    name: "Ecowitt pressure type"
+    icon: mdi:gauge
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - "Relative (baromrelin)"
+      - "Absolute (baromabsin)"
+    initial_option: "Relative (baromrelin)"
+    on_value:
+      - lambda: |-
+          // both values are kept: show the selected one at once, without waiting for the gateway
+          const float p = tstat::sources().ecowitt_pressure(i == 0);
+          if (!std::isnan(p)) id(ecowitt_pressure).publish_state(p);
+      - script.execute: config_changed
+
+  - platform: template
+    id: autotune_rule
+    name: "Autotune rule"
+    icon: mdi:tune
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - "Ziegler-Nichols"
+      - "Tyreus-Luyben"
+      - "No overshoot"
+    initial_option: "Tyreus-Luyben"
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: mqtt_security
+    name: "MQTT security"
+    icon: mdi:shield-lock-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - "None"
+      - "TLS (CA bundle)"
+      - "TLS (custom CA)"
+      - "TLS (insecure)"
+    initial_option: "None"
+    on_value:
+      - script.execute: mqtt_apply
+
+text:
+  - platform: template
+    id: mqtt_broker
+    name: "MQTT broker"
+    icon: mdi:server-network
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 100
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_username
+    name: "MQTT username"
+    icon: mdi:account
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 64
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_password
+    name: "MQTT password"
+    icon: mdi:form-textbox-password
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 64
+    mode: password
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_client_id
+    name: "MQTT client ID"
+    icon: mdi:identifier
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 64
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_topic_prefix
+    name: "MQTT topic prefix"
+    icon: mdi:folder-network-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 100
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: mqtt_sensor_topic
+    name: "MQTT sensor topic"
+    icon: mdi:thermometer-lines
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 128
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  - platform: template
+    id: ecowitt_topic
+    name: "Ecowitt topic"
+    icon: mdi:weather-partly-cloudy
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 128
+    mode: text
+    on_value:
+      - script.execute: mqtt_apply
+
+  # credentials of the built-in MQTT server (empty username = anonymous access)
+  - platform: template
+    id: mqtt_server_username
+    name: "MQTT server username"
+    icon: mdi:account
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 64
+    mode: text
+    on_value:
+      - script.execute: mqtt_server_apply
+
+  - platform: template
+    id: mqtt_server_password
+    name: "MQTT server password"
+    icon: mdi:form-textbox-password
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 64
+    mode: password
+    on_value:
+      - script.execute: mqtt_server_apply
+
+  # ---- clock and weekly schedule ---------------------------------------------
+  - platform: template
+    id: ntp_server
+    name: "NTP server"
+    icon: mdi:clock-check-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "pool.ntp.org"
+    max_length: 64
+    mode: text
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: time_zone
+    name: "Time zone"
+    icon: mdi:earth
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "${default_time_zone}"
+    max_length: 64
+    mode: text
+    on_value:
+      - script.execute: config_changed
+
+  # stored control profiles, one line each:
+  # "1,algo,output,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles".
+  # Not internal, so that the settings backup of the web UI can read and write
+  # them; disabled by default in Home Assistant. A text written from outside
+  # (restore) is taken into the profile bank unless it is the active profile,
+  # whose values live in the entities and are restored there.
+  - platform: template
+    id: profile_data_heat_pump
+    name: "Profile data heat pump"
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    max_length: 120
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &pb = tstat::profiles();
+          if (pb.ready() && pb.loaded != tstat::PROFILE_HEAT_PUMP) pb.restore(tstat::PROFILE_HEAT_PUMP, x);
+
+  - platform: template
+    id: profile_data_boiler
+    name: "Profile data boiler"
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    max_length: 120
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &pb = tstat::profiles();
+          if (pb.ready() && pb.loaded != tstat::PROFILE_BOILER) pb.restore(tstat::PROFILE_BOILER, x);
+
+  - platform: template
+    id: profile_data_custom
+    name: "Profile data custom"
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    max_length: 120
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &pb = tstat::profiles();
+          if (pb.ready() && pb.loaded != tstat::PROFILE_CUSTOM) pb.restore(tstat::PROFILE_CUSTOM, x);
+
+  # one text per day: 24 hourly setpoints "17.0,17.0,...,20.0" (00:00 ... 23:00)
+  - platform: template
+    id: schedule_monday
+    name: "Schedule Monday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(0, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(0);
+            if (n != x) {
+              id(schedule_monday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule monday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_monday).make_call().set_value(sch.day_string(0)).perform();
+          }
+
+  - platform: template
+    id: schedule_tuesday
+    name: "Schedule Tuesday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(1, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(1);
+            if (n != x) {
+              id(schedule_tuesday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule tuesday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_tuesday).make_call().set_value(sch.day_string(1)).perform();
+          }
+
+  - platform: template
+    id: schedule_wednesday
+    name: "Schedule Wednesday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(2, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(2);
+            if (n != x) {
+              id(schedule_wednesday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule wednesday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_wednesday).make_call().set_value(sch.day_string(2)).perform();
+          }
+
+  - platform: template
+    id: schedule_thursday
+    name: "Schedule Thursday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(3, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(3);
+            if (n != x) {
+              id(schedule_thursday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule thursday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_thursday).make_call().set_value(sch.day_string(3)).perform();
+          }
+
+  - platform: template
+    id: schedule_friday
+    name: "Schedule Friday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(4, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(4);
+            if (n != x) {
+              id(schedule_friday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule friday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_friday).make_call().set_value(sch.day_string(4)).perform();
+          }
+
+  - platform: template
+    id: schedule_saturday
+    name: "Schedule Saturday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(5, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(5);
+            if (n != x) {
+              id(schedule_saturday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule saturday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_saturday).make_call().set_value(sch.day_string(5)).perform();
+          }
+
+  - platform: template
+    id: schedule_sunday
+    name: "Schedule Sunday"
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "17.0,17.0,17.0,17.0,17.0,17.0,17.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,20.0,17.0"
+    max_length: 255
+    mode: text
+    on_value:
+      - lambda: |-
+          auto &sch = tstat::schedule();
+          if (sch.set_day(6, x, ${setpoint_min}, ${setpoint_max})) {
+            const std::string n = sch.day_string(6);
+            if (n != x) {
+              id(schedule_sunday).make_call().set_value(n).perform();  // normalized text
+              return;
+            }
+            id(publish_schedule).execute();
+          } else {
+            ESP_LOGW("tstat", "Schedule sunday: 24 values expected, got '%.60s'", x.c_str());
+            id(schedule_sunday).make_call().set_value(sch.day_string(6)).perform();
+          }
+
+button:
+  - platform: restart
+    id: restart_btn
+    name: "Restart"
+    entity_category: config
+
+  # erases ALL settings (WiFi included) and reboots into hotspot mode
+  - platform: factory_reset
+    id: factory_reset_btn
+    name: "Factory reset"
+    entity_category: config
+
+  - platform: template
+    id: autotune_start
+    name: "PID autotune start"
+    icon: mdi:auto-fix
+    entity_category: config
+    on_press:
+      - lambda: |-
+          auto &ctl = tstat::controller();
+          const char *err = ctl.start_autotune(millis(), tstat::last_settings(),
+              id(autotune_noise_band).state,
+              (tstat::TuneRule) id(autotune_rule).active_index().value_or(1),
+              !std::isnan(tstat::last_source().temperature),
+              (uint32_t) std::lround(id(autotune_max_rise).state) * tstat::AutoTune::HOUR_MS,
+              (uint32_t) std::lround(id(autotune_max_fall).state) * tstat::AutoTune::HOUR_MS,
+              (int) std::lround(id(autotune_cycles).state));
+          if (err != nullptr) {
+            ESP_LOGW("tstat", "Autotune not started: %s", err);
+          } else {
+            ESP_LOGI("tstat", "PID autotune started at setpoint %.1f", id(setpoint).state);
+          }
+          tstat::mqtt().publish("event", tstat::JsonOut()
+              .str("event", "autotune")
+              .str("state", err ? "rejected" : "started")
+              .str("message", ctl.tune.message).done(), false, 1);
+      - script.execute: state_changed
+
+  - platform: template
+    id: autotune_stop
+    name: "PID autotune stop"
+    icon: mdi:stop-circle-outline
+    entity_category: config
+    on_press:
+      - lambda: |-
+          tstat::controller().stop_autotune();
+      - script.execute: state_changed
+
+  - platform: template
+    id: mqtt_reconnect
+    name: "MQTT reconnect"
+    icon: mdi:lan-pending
+    entity_category: config
+    on_press:
+      - lambda: |-
+          tstat::mqtt().reconnect();
+
+# ----------------------------------------------------------------- scripts --
+script:
+  # hold the physical button -> factory reset
+  - id: reset_hold
+    mode: restart
+    then:
+      - delay: ${factory_reset_hold}
+      - if:
+          condition:
+            binary_sensor.is_on: reset_button
+          then:
+            - logger.log:
+                level: WARN
+                format: "Reset button held - FACTORY RESET"
+            - lambda: id(factory_reset_pending) = true;
+            - output.turn_off: relay_out
+            - delay: 1s
+            - button.press: factory_reset_btn
+
+  # build the MQTT settings from the entities and (re)apply them (debounced)
+  - id: mqtt_apply
+    mode: restart
+    then:
+      - delay: 2s
+      - lambda: |-
+          tstat::MqttSettings m;
+          m.enabled = id(mqtt_enabled).state;
+          m.host = id(mqtt_broker).state;
+          m.port = (uint16_t) id(mqtt_port).state;
+          m.username = id(mqtt_username).state;
+          m.password = id(mqtt_password).state;
+          m.client_id = id(mqtt_client_id).state;
+          m.prefix = id(mqtt_topic_prefix).state;
+          m.sensor_topic = id(mqtt_sensor_topic).state;
+          m.ecowitt_topic = id(ecowitt_topic).state;
+          m.security = (tstat::MqttSecurity) id(mqtt_security).active_index().value_or(0);
+          m.verify_host = id(mqtt_verify_hostname).state;
+          m.retain = id(mqtt_retain).state;
+          // built-in MQTT server running here and no broker address: connect
+          // to it (127.0.0.1) with its port and, if none is set, its credentials
+          if (id(mqtt_server_enabled).state && tstat::trim(m.host).empty()) {
+            m.host = "127.0.0.1";
+            m.port = (uint16_t) id(mqtt_server_port).state;
+            if (tstat::trim(m.username).empty()) {
+              m.username = id(mqtt_server_username).state;
+              m.password = id(mqtt_server_password).state;
+            }
+          }
+          tstat::mqtt().configure(m);
+      - script.execute: config_changed
+
+  # built-in MQTT server settings (debounced); the local client follows them
+  - id: mqtt_server_apply
+    mode: restart
+    then:
+      - delay: 2s
+      - lambda: |-
+          tstat::BrokerSettings b;
+          b.enabled = id(mqtt_server_enabled).state;
+          b.port = (uint16_t) id(mqtt_server_port).state;
+          b.username = tstat::trim(id(mqtt_server_username).state);
+          b.password = id(mqtt_server_password).state;
+          tstat::broker().configure(b);
+      - script.execute: mqtt_apply
+
+  # debounce: a burst of changes (e.g. + / - pressed several times, the dial
+  # dragged) gives a single publication 1.5 s after the last change.
+  # The relay is not delayed: it is published by the control loop the moment it switches.
+  - id: state_changed
+    mode: restart
+    then:
+      - delay: 1500ms
+      - script.execute: publish_state
+      - script.execute: config_changed
+
+  - id: config_changed
+    mode: restart
+    then:
+      - delay: 1s
+      - script.execute:
+          id: profile_apply
+          target: -1
+      - script.execute: publish_config
+
+  # control profiles.  target >= 0: switch to that profile (the first call, at
+  # boot, adopts the restored entities as that profile); -1: store the current
+  # entity values in the active profile.  The texts keep the three profiles.
+  - id: profile_apply
+    mode: queued
+    max_runs: 5
+    parameters:
+      target: int
+    then:
+      - lambda: |-
+          auto &pb = tstat::profiles();
+          tstat::ControlProfile cur;
+          cur.algorithm = (int) id(control_algorithm).active_index().value_or(0);
+          cur.output = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
+          cur.hysteresis = id(hysteresis).state;
+          cur.kp = id(pid_kp).state;
+          cur.ki = id(pid_ki).state;
+          cur.kd = id(pid_kd).state;
+          cur.cycle_min = id(pid_cycle_time).state;
+          cur.min_on_s = id(minimum_on_time).state;
+          cur.min_off_s = id(minimum_off_time).state;
+          cur.tune_rule = (int) id(autotune_rule).active_index().value_or(tstat::RULE_TYREUS_LUYBEN);
+          cur.tune_band = id(autotune_noise_band).state;
+          cur.tune_rise_h = id(autotune_max_rise).state;
+          cur.tune_fall_h = id(autotune_max_fall).state;
+          cur.tune_cycles = (int) std::lround(id(autotune_cycles).state);
+          if (!pb.ready()) {
+            if (target < 0) return;  // before the boot adoption
+            pb.adopt(target, cur);
+            ESP_LOGI("tstat", "Control profile: %s", tstat::profile_key(pb.loaded));
+          } else if (target >= 0 && target != pb.loaded) {
+            const tstat::ControlProfile n = pb.select(target, cur);
+            ESP_LOGI("tstat", "Control profile -> %s (%s)", tstat::profile_key(pb.loaded), tstat::format_profile(n).c_str());
+            id(control_algorithm).make_call().set_index(n.algorithm).perform();
+            id(output_route).make_call().set_index(n.output).perform();
+            id(hysteresis).make_call().set_value(n.hysteresis).perform();
+            id(pid_kp).make_call().set_value(n.kp).perform();
+            id(pid_ki).make_call().set_value(n.ki).perform();
+            id(pid_kd).make_call().set_value(n.kd).perform();
+            id(pid_cycle_time).make_call().set_value(n.cycle_min).perform();
+            id(minimum_on_time).make_call().set_value(n.min_on_s).perform();
+            id(minimum_off_time).make_call().set_value(n.min_off_s).perform();
+            id(autotune_rule).make_call().set_index(n.tune_rule).perform();
+            id(autotune_noise_band).make_call().set_value(n.tune_band).perform();
+            id(autotune_max_rise).make_call().set_value(n.tune_rise_h).perform();
+            id(autotune_max_fall).make_call().set_value(n.tune_fall_h).perform();
+            id(autotune_cycles).make_call().set_value(n.tune_cycles).perform();
+          } else {
+            pb.update(cur);
+          }
+          text::Text *store[tstat::PROFILE_COUNT] = {id(profile_data_heat_pump), id(profile_data_boiler), id(profile_data_custom)};
+          for (int k = 0; k < tstat::PROFILE_COUNT; k++) {
+            const std::string t = tstat::format_profile(pb.p[k]);
+            if (store[k]->state != t) store[k]->make_call().set_value(t).perform();
+          }
+
+  # <prefix>/state (JSON) + one topic per value, all retained.
+  # Every payload is a JSON object; single-value topics use the same key and
+  # value type as the corresponding field of <prefix>/state.
+  - id: publish_state
+    mode: single
+    then:
+      - lambda: |-
+          auto &m = tstat::mqtt();
+          if (!m.connected()) return;
+          auto &ctl = tstat::controller();
+          const auto &src = tstat::last_source();
+          const bool cool = id(operating_mode).active_index().value_or(0) == 1;
+          const bool pid = id(control_algorithm).active_index().value_or(0) == 1;
+          const int src_pref = (int) id(temperature_source).active_index().value_or(0) + ${source_index_offset};
+          const float pid_out = ctl.pid_output() * 100.0f;
+          const int route = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
+          const int prof = (int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM);
+          const bool mq_on = ctl.relay() && tstat::route_mqtt(route);
+          const tstat::OtLink ot_link = tstat::ot_link(tstat::route_opentherm(route), millis(), id(ot_last_rx), id(ot_fault).state);
+          const std::string json = tstat::JsonOut()
+              .num("temperature", src.temperature, 2)
+              .num("humidity", src.humidity, 1)
+              .num("pressure", src.pressure, 1)
+              .boolean("pressure_sea_level", src.pressure_sea_level)
+              .str("pressure_source", tstat::pressure_source_key(src.pressure_src))
+              .num("setpoint", id(setpoint).state, 1)
+              .str("setpoint_mode", id(setpoint_mode).active_index().value_or(0) == 1 ? "schedule" : "manual")
+              .num("schedule_setpoint", tstat::chrono().scheduled, 1)
+              .boolean("schedule_override", tstat::chrono().override_active)
+              .boolean("enabled", id(thermostat_enabled).state)
+              .str("mode", cool ? "cool" : "heat")
+              .str("algorithm", pid ? "pid" : "hysteresis")
+              .str("relay", mq_on ? "ON" : "OFF")
+              .str("relay_output", id(relay_state).state ? "ON" : "OFF")
+              .str("demand", ctl.relay() ? "ON" : "OFF")
+              .str("profile", tstat::profile_key(prof))
+              .str("output", tstat::output_key(route))
+              .str("status", tstat::status_key(ctl.status()))
+              .str("source", tstat::source_key(src.src))
+              .str("source_selected", tstat::source_pref_key(src_pref))
+              .boolean("fallback", src.src == tstat::ACTIVE_SHT3X_FALLBACK)
+              .boolean("fault", ctl.fault())
+              .num("pid_output", pid_out, 1)
+              .str("autotune", ctl.tune.running() ? "running" : (ctl.tune.state == tstat::TUNE_DONE ? "done" :
+                                (ctl.tune.state == tstat::TUNE_FAILED ? "failed" : "idle")))
+              .integer("uptime", (long) (millis() / 1000))
+              .num("rssi", id(wifi_rssi).state, 0)
+              .str("opentherm", tstat::ot_link_key(ot_link))
+              .num("flow_setpoint", id(ot_flow_setpoint).state, 1)
+              .num("boiler_temperature", id(ot_boiler_temperature).state, 1)
+              .num("boiler_return", id(ot_boiler_return).state, 1)
+              .num("boiler_modulation", id(ot_modulation).state, 0)
+              .opt_bool("boiler_flame", id(ot_flame).has_state(), id(ot_flame).state)
+              .opt_bool("boiler_fault", id(ot_fault).has_state(), id(ot_fault).state)
+              .done();
+          using tstat::JsonOut;
+          m.publish("state", json);
+          m.publish_changed("temperature", JsonOut().num("temperature", src.temperature, 2).done());
+          m.publish_changed("humidity", JsonOut().num("humidity", src.humidity, 1).done());
+          m.publish_changed("pressure", JsonOut().num("pressure", src.pressure, 1)
+              .boolean("pressure_sea_level", src.pressure_sea_level)
+              .str("pressure_source", tstat::pressure_source_key(src.pressure_src)).done());
+          m.publish_changed("setpoint", JsonOut().num("setpoint", id(setpoint).state, 1).done());
+          m.publish_changed("relay", JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);
+          m.publish_changed("profile", JsonOut().str("profile", tstat::profile_key(prof)).str("output", tstat::output_key(route)).done());
+          m.publish_changed("enabled", JsonOut().boolean("enabled", id(thermostat_enabled).state).done());
+          m.publish_changed("mode", JsonOut().str("mode", cool ? "cool" : "heat").done());
+          m.publish_changed("algorithm", JsonOut().str("algorithm", pid ? "pid" : "hysteresis").done());
+          m.publish_changed("status_text", JsonOut()
+              .str("status", tstat::status_key(ctl.status()))
+              .str("status_text", tstat::status_text(ctl.status())).done());
+          m.publish_changed("source", JsonOut()
+              .str("source", tstat::source_key(src.src))
+              .str("source_selected", tstat::source_pref_key(src_pref))
+              .boolean("fallback", src.src == tstat::ACTIVE_SHT3X_FALLBACK).done());
+          m.publish_changed("fault", JsonOut().boolean("fault", ctl.fault()).done());
+          m.publish_changed("pid_output", JsonOut().num("pid_output", pid_out, 1).done());
+          m.publish_changed("opentherm", JsonOut()
+              .str("opentherm", tstat::ot_link_key(ot_link))
+              .num("flow_setpoint", id(ot_flow_setpoint).state, 1)
+              .num("boiler_temperature", id(ot_boiler_temperature).state, 1)
+              .num("boiler_return", id(ot_boiler_return).state, 1)
+              .num("boiler_modulation", id(ot_modulation).state, 0)
+              .opt_bool("boiler_flame", id(ot_flame).has_state(), id(ot_flame).state)
+              .opt_bool("boiler_fault", id(ot_fault).has_state(), id(ot_fault).state).done());
+
+  # <prefix>/config (JSON, retained) - every parameter except the password
+  - id: publish_config
+    mode: single
+    then:
+      - lambda: |-
+          auto &m = tstat::mqtt();
+          if (!m.connected()) return;
+          static const char *const rules[] = {"ziegler-nichols", "tyreus-luyben", "no-overshoot"};
+          static const char *const secs[] = {"none", "tls_bundle", "tls_ca", "tls_insecure"};
+          const size_t ri = std::min<size_t>(id(autotune_rule).active_index().value_or(1), 2);
+          const size_t si = std::min<size_t>(id(mqtt_security).active_index().value_or(0), 3);
+          const std::string json = tstat::JsonOut()
+              .str("firmware", id(fw_project_version).state)
+              .num("setpoint", id(setpoint).state, 1)
+              .num("setpoint_max", id(setpoint_limit).state, 0)
+              .str("profile", tstat::profile_key((int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM)))
+              .str("output", tstat::output_key((int) id(output_route).active_index().value_or(tstat::OUT_BOTH)))
+              .num("flow_min", id(flow_temp_min).state, 0)
+              .num("flow_max", id(flow_temp_max).state, 0)
+              .boolean("enabled", id(thermostat_enabled).state)
+              .str("mode", id(operating_mode).active_index().value_or(0) == 1 ? "cool" : "heat")
+              .str("algorithm", id(control_algorithm).active_index().value_or(0) == 1 ? "pid" : "hysteresis")
+              .num("hysteresis", id(hysteresis).state, 1)
+              .num("kp", id(pid_kp).state, 4)
+              .num("ki", id(pid_ki).state, 6)
+              .num("kd", id(pid_kd).state, 2)
+              .num("pid_cycle_time", id(pid_cycle_time).state, 0)
+              .num("min_on_time", id(minimum_on_time).state, 0)
+              .num("min_off_time", id(minimum_off_time).state, 0)
+              .str("autotune_rule", rules[ri])
+              .num("autotune_noise_band", id(autotune_noise_band).state, 2)
+              .num("autotune_max_rise", id(autotune_max_rise).state, 0)
+              .num("autotune_max_fall", id(autotune_max_fall).state, 0)
+              .num("autotune_cycles", id(autotune_cycles).state, 0)
+              .str("sensor_source", tstat::source_pref_key((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}))
+              .str("sensor_topic", id(mqtt_sensor_topic).state)
+              .str("ecowitt_topic", id(ecowitt_topic).state)
+              .str("ecowitt_sensor", tstat::ecowitt_sensor_key((int) id(ecowitt_sensor).active_index().value_or(0)))
+              .str("ecowitt_pressure", id(ecowitt_pressure_type).active_index().value_or(0) == 0 ? "relative" : "absolute")
+              .boolean("ecowitt_http", id(ecowitt_http_enabled).state)
+              .str("setpoint_mode", id(setpoint_mode).active_index().value_or(0) == 1 ? "schedule" : "manual")
+              .str("ntp_server", id(ntp_server).state)
+              .str("timezone", id(time_zone).state)
+              .num("ecowitt_http_port", id(ecowitt_http_port).state, 0)
+              .num("sensor_timeout", id(mqtt_sensor_timeout).state, 0)
+              .num("sht_temp_offset", id(sht3x_temperature_offset).state, 1)
+              .num("sht_hum_offset", id(sht3x_humidity_offset).state, 1)
+              .num("mqtt_temp_offset", id(mqtt_temperature_offset).state, 1)
+              .num("mqtt_hum_offset", id(mqtt_humidity_offset).state, 1)
+              .num("altitude", id(altitude_m).state, 0)
+              .boolean("sea_level_local", id(sea_level_local).state)
+              .boolean("sea_level_mqtt", id(sea_level_mqtt).state)
+              .num("publish_interval", id(mqtt_publish_interval).state, 0)
+              .boolean("status_led", id(status_led_enabled).state)
+              .boolean("mqtt_enabled", id(mqtt_enabled).state)
+              .str("mqtt_broker", id(mqtt_broker).state)
+              .num("mqtt_port", id(mqtt_port).state, 0)
+              .str("mqtt_username", id(mqtt_username).state)
+              .boolean("mqtt_password_set", !id(mqtt_password).state.empty())
+              .str("mqtt_client_id", id(mqtt_client_id).state)
+              .str("topic_prefix", id(mqtt_topic_prefix).state)
+              .str("topic_prefix_active", m.prefix())
+              .str("mqtt_security", secs[si])
+              .boolean("mqtt_verify_hostname", id(mqtt_verify_hostname).state)
+              .boolean("mqtt_retain", id(mqtt_retain).state)
+              .boolean("mqtt_server", id(mqtt_server_enabled).state)
+              .num("mqtt_server_port", id(mqtt_server_port).state, 0)
+              .str("mqtt_server_username", id(mqtt_server_username).state)
+              .boolean("mqtt_server_password_set", !id(mqtt_server_password).state.empty())
+              .boolean("relay_inverted", id(relay_logic_inverted).state)
+              .done();
+          m.publish_changed("config", json);
+
+  - id: publish_all
+    mode: single
+    then:
+      - lambda: |-
+          tstat::mqtt().forget_sent();  // full publication: connection or "refresh"
+          tstat::mqtt().publish("status", tstat::MQTT_STATUS_ONLINE, true, 1);
+      - script.execute: publish_state
+      - script.execute: publish_config
+      - script.execute: publish_schedule
+
+  # weekly program: {"monday":"17.0,...", ...} on <prefix>/schedule
+  - id: publish_schedule
+    mode: queued
+    max_runs: 3
+    then:
+      - lambda: |-
+          auto &m = tstat::mqtt();
+          if (!m.connected()) return;
+          tstat::JsonOut j;
+          for (int d = 0; d < 7; d++) j.str(tstat::day_key(d), tstat::schedule().day_string(d));
+          m.publish_changed("schedule", j.done());
+
+# ---------------------------------------------------------------- runtime ---
+interval:
+  # ---- thermostat control loop -------------------------------------------
+  - interval: 1s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          auto &ctl = tstat::controller();
+
+          // ---- clock and weekly schedule (before the controller reads the setpoint)
+          auto &clk = tstat::rtc();
+          clk.configure(id(ntp_server).state, id(time_zone).state);
+          clk.loop();
+          static bool sched_loaded = false;
+          if (!sched_loaded) {  // program restored from flash
+            sched_loaded = true;
+            const std::string *days[7] = {&id(schedule_monday).state, &id(schedule_tuesday).state, &id(schedule_wednesday).state, &id(schedule_thursday).state, &id(schedule_friday).state, &id(schedule_saturday).state, &id(schedule_sunday).state};
+            for (int d = 0; d < 7; d++)
+              if (!tstat::schedule().set_day(d, *days[d], ${setpoint_min}, ${setpoint_max}))
+                ESP_LOGW("tstat", "Schedule %s not valid: default program used", tstat::day_key(d));
+          }
+          {
+            tstat::ChronoInput ci;
+            ci.enabled = id(setpoint_mode).active_index().value_or(0) == 1;
+            ci.clock_valid = clk.valid();
+            ci.paused = ctl.tune.running();
+            struct tm lt = {};
+            const bool have_time = clk.local(lt);
+            if (have_time) {
+              ci.day = (lt.tm_wday + 6) % 7;  // 0 = Monday
+              ci.hour = lt.tm_hour;
+            }
+            ci.setpoint = id(setpoint).state;
+          ci.max_setpoint = id(setpoint_limit).state;
+            auto &chr = tstat::chrono();
+            const bool was_override = chr.override_active;
+            float nsp = NAN;
+            if (chr.update(ci, tstat::schedule(), nsp)) {
+              ESP_LOGI("tstat", "Schedule: setpoint %.1f -> %.1f", id(setpoint).state, nsp);
+              id(setpoint).make_call().set_value(nsp).perform();
+            }
+            if (id(schedule_status).state != chr.status) {
+              id(schedule_status).publish_state(chr.status);
+              if (was_override != chr.override_active) id(state_changed).execute();
+            }
+            const float ss = chr.scheduled, ps = id(schedule_setpoint).state;
+            if (std::isnan(ss) != std::isnan(ps) || (!std::isnan(ss) && std::fabs(ss - ps) > 0.001f))
+              id(schedule_setpoint).publish_state(ss);
+            const std::string ts = clk.status();
+            if (id(time_status).state != ts) id(time_status).publish_state(ts);
+            char tb[32] = "--";
+            if (have_time) strftime(tb, sizeof(tb), "%a %d %b %Y %H:%M", &lt);
+            if (id(device_time).state != tb) id(device_time).publish_state(tb);
+          }
+
+          // ---- temperature source (MQTT -> SHT3x automatic fallback)
+          tstat::SourceConfig sc;
+          sc.pref = (tstat::SourcePref) ((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset});
+          sc.ecowitt_relative = id(ecowitt_pressure_type).active_index().value_or(0) == 0;
+          sc.mqtt_timeout_ms = (uint32_t) (id(mqtt_sensor_timeout).state * 1000.0f);
+          sc.sht_timeout_ms = ${sht3x_timeout_ms};
+          sc.sht_t_off = id(sht3x_temperature_offset).state;
+          sc.sht_h_off = id(sht3x_humidity_offset).state;
+          sc.mqtt_t_off = id(mqtt_temperature_offset).state;
+          sc.mqtt_h_off = id(mqtt_humidity_offset).state;
+          sc.altitude_m = id(altitude_m).state;
+          sc.sea_level_local = id(sea_level_local).state;
+          sc.sea_level_mqtt = id(sea_level_mqtt).state;
+          const tstat::SourceResult r = tstat::sources().select(now, sc);
+          const tstat::ActiveSource prev_src = tstat::last_source().src;
+          tstat::last_source() = r;
+
+          // ---- controller
+          tstat::Settings s;
+          s.enabled = id(thermostat_enabled).state;
+          s.dir = id(operating_mode).active_index().value_or(0) == 1 ? tstat::DIR_COOL : tstat::DIR_HEAT;
+          s.algo = id(control_algorithm).active_index().value_or(0) == 1 ? tstat::ALGO_PID : tstat::ALGO_HYSTERESIS;
+          s.setpoint = id(setpoint).state;
+          s.hysteresis = id(hysteresis).state;
+          s.kp = id(pid_kp).state;
+          s.ki = id(pid_ki).state;
+          s.kd = id(pid_kd).state;
+          s.cycle_ms = (uint32_t) (id(pid_cycle_time).state * 60000.0f);
+          s.min_on_ms = (uint32_t) (id(minimum_on_time).state * 1000.0f);
+          s.min_off_ms = (uint32_t) (id(minimum_off_time).state * 1000.0f);
+          s.profile = (int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM);
+          const int route = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
+          s.analog = tstat::route_opentherm(route);  // OpenTherm: PID output = flow temperature
+          // the selector follows: OpenTherm always regulates with the PID (also after
+          // "algorithm": "hysteresis" from MQTT or Home Assistant)
+          if (s.analog && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
+            id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
+          tstat::last_settings() = s;
+          const tstat::Status prev_status = ctl.status();
+          ctl.tick(now, r.temperature, s);
+
+          // ---- outputs (fail-safe: the controller forces OFF on any fault).  The
+          // control profile decides where the controller output goes: the relay,
+          // the "relay" MQTT topic, or both.
+          const bool phys = ctl.relay() && tstat::route_relay(route) && !id(ota_in_progress) && !id(factory_reset_pending);
+          const bool mq_on = ctl.relay() && tstat::route_mqtt(route);
+          if (phys)
+            id(relay_out).turn_on();
+          else
+            id(relay_out).turn_off();
+          // OpenTherm: flow setpoint for the boiler, 0 = central heating off
+          // (fault, no demand, other output, firmware update)
+          const float tset = (s.analog && !id(ota_in_progress) && !id(factory_reset_pending))
+                                 ? ctl.flow_setpoint(id(flow_temp_min).state, id(flow_temp_max).state) : 0.0f;
+          if (!id(ot_flow_setpoint).has_state() || std::fabs(id(ot_flow_setpoint).state - tset) > 0.05f)
+            id(ot_flow_setpoint).publish_state(tset);
+          if ((tset > 0) != id(ot_ch_enable).state) {
+            if (tset > 0) id(ot_ch_enable).turn_on(); else id(ot_ch_enable).turn_off();
+          }
+          {
+            const tstat::OtLink link = tstat::ot_link(s.analog, now, id(ot_last_rx), id(ot_fault).state);
+            const std::string t = tstat::ot_link_text(link, id(ot_flame).state);
+            if (!id(ot_status).has_state() || id(ot_status).state != t) id(ot_status).publish_state(t);
+            // boiler silent for 30 s: its last readings are no longer true, so they
+            // become unknown (empty in the web UI, null on MQTT) until it answers again
+            if (tstat::ot_silent(now, id(ot_last_rx))) {
+              sensor::Sensor *readings[] = {id(ot_boiler_temperature), id(ot_boiler_return), id(ot_modulation)};
+              for (sensor::Sensor *r : readings)
+                if (!std::isnan(r->state)) r->publish_state(NAN);
+              binary_sensor::BinarySensor *flags[] = {id(ot_flame), id(ot_ch_active), id(ot_dhw_active), id(ot_fault)};
+              for (binary_sensor::BinarySensor *b : flags)
+                if (b->has_state()) b->invalidate_state();
+            }
+          }
+          if (!id(relay_state).has_state() || id(relay_state).state != phys)
+            id(relay_state).publish_state(phys);
+          if (!id(output_active).has_state() || id(output_active).state != ctl.relay())
+            id(output_active).publish_state(ctl.relay());
+          static int8_t last_phys = -1, last_mq = -1;
+          const bool out_changed = last_phys >= 0 && ((int8_t) phys != last_phys || (int8_t) mq_on != last_mq);
+          last_phys = phys;
+          last_mq = mq_on;
+          if (ctl.relay_changed() || out_changed) {
+            ESP_LOGI("tstat", "Output %s: relay %s, MQTT %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.relay() ? "ON" : "OFF",
+                     phys ? "ON" : "OFF", mq_on ? "ON" : "OFF", r.temperature, s.setpoint,
+                     s.algo == tstat::ALGO_PID ? "PID" : "hysteresis", tstat::profile_key(s.profile));
+            auto &m = tstat::mqtt();
+            m.publish_changed("relay", tstat::JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);
+            m.publish("event", tstat::JsonOut()
+                .str("event", "relay")
+                .str("state", mq_on ? "ON" : "OFF")
+                .str("relay_output", phys ? "ON" : "OFF")
+                .str("demand", ctl.relay() ? "ON" : "OFF")
+                .str("output", tstat::output_key(route))
+                .num("flow_setpoint", tset, 1)
+                .str("profile", tstat::profile_key(s.profile))
+                .num("temperature", r.temperature, 2)
+                .num("setpoint", s.setpoint, 1)
+                .integer("uptime", (long) (now / 1000))
+                .done(), false, 1);
+          }
+
+          // ---- entities
+          if (!id(sensor_fault).has_state() || id(sensor_fault).state != ctl.fault())
+            id(sensor_fault).publish_state(ctl.fault());
+          const std::string st = tstat::status_text(ctl.status());
+          if (id(status_text).state != st) id(status_text).publish_state(st);
+          const std::string as = tstat::source_text(r.src);
+          if (id(active_sensor).state != as) id(active_sensor).publish_state(as);
+          const std::string ps = tstat::pressure_source_label(r.pressure_src, sc.altitude_m);
+          if (id(pressure_source).state != ps) id(pressure_source).publish_state(ps);
+
+          static float pub_t = NAN, pub_h = NAN;
+          static uint32_t pub_t_ms = 0, pub_h_ms = 0;
+          const bool t_nan_chg = std::isnan(r.temperature) != std::isnan(pub_t);
+          if (t_nan_chg || now - pub_t_ms >= 60000 ||
+              (!std::isnan(r.temperature) && std::fabs(r.temperature - pub_t) >= 0.01f && now - pub_t_ms >= 5000)) {
+            id(temperature).publish_state(r.temperature);
+            pub_t = r.temperature;
+            pub_t_ms = now;
+          }
+          const bool h_nan_chg = std::isnan(r.humidity) != std::isnan(pub_h);
+          if (h_nan_chg || now - pub_h_ms >= 60000 ||
+              (!std::isnan(r.humidity) && std::fabs(r.humidity - pub_h) >= 0.1f && now - pub_h_ms >= 5000)) {
+            id(humidity).publish_state(r.humidity);
+            pub_h = r.humidity;
+            pub_h_ms = now;
+          }
+          static float pub_p = NAN;
+          static uint32_t pub_p_ms = 0;
+          const bool p_nan_chg = std::isnan(r.pressure) != std::isnan(pub_p);
+          if (p_nan_chg || now - pub_p_ms >= 60000 ||
+              (!std::isnan(r.pressure) && std::fabs(r.pressure - pub_p) >= 0.1f && now - pub_p_ms >= 5000)) {
+            id(pressure).publish_state(r.pressure);
+            pub_p = r.pressure;
+            pub_p_ms = now;
+          }
+
+          static float pub_u = -1.0f;
+          static uint32_t pub_u_ms = 0;
+          const float u = ctl.pid_output() * 100.0f;
+          if ((std::isnan(u) != std::isnan(pub_u)) ||
+              (!std::isnan(u) && (std::fabs(u - pub_u) >= 0.5f || now - pub_u_ms >= 60000))) {
+            id(pid_output).publish_state(u);
+            pub_u = u;
+            pub_u_ms = now;
+          }
+
+          // ---- autotune result
+          static uint8_t last_tune = tstat::TUNE_IDLE;
+          const std::string tm = ctl.tune.message;
+          if (id(autotune_status).state != tm) id(autotune_status).publish_state(tm);
+          if (ctl.tune.state != last_tune) {
+            last_tune = ctl.tune.state;
+            if (ctl.tune.state == tstat::TUNE_DONE) {
+              ESP_LOGI("tstat", "Autotune finished: %s", ctl.tune.message);
+              id(pid_kp).make_call().set_value(ctl.tune.kp).perform();
+              id(pid_ki).make_call().set_value(ctl.tune.ki).perform();
+              id(pid_kd).make_call().set_value(ctl.tune.kd).perform();
+              id(control_algorithm).make_call().set_index(1).perform();
+            }
+            if (ctl.tune.state == tstat::TUNE_DONE || ctl.tune.state == tstat::TUNE_FAILED) {
+              tstat::mqtt().publish("event", tstat::JsonOut()
+                  .str("event", "autotune")
+                  .str("state", ctl.tune.state == tstat::TUNE_DONE ? "done" : "failed")
+                  .num("kp", ctl.tune.kp, 4).num("ki", ctl.tune.ki, 6).num("kd", ctl.tune.kd, 2)
+                  .num("ku", ctl.tune.ku, 4).num("pu", ctl.tune.pu_s, 0)
+                  .str("message", ctl.tune.message).done(), false, 1);
+            }
+            id(state_changed).execute();
+          }
+
+          // ---- MQTT diagnostics
+          auto &m = tstat::mqtt();
+          const std::string ms = m.status();
+          if (id(mqtt_status).state != ms) id(mqtt_status).publish_state(ms);
+          if (id(mqtt_active_prefix).state != m.prefix()) id(mqtt_active_prefix).publish_state(m.prefix());
+          if (!id(mqtt_connected).has_state() || id(mqtt_connected).state != m.connected())
+            id(mqtt_connected).publish_state(m.connected());
+
+          // ---- custom MQTT topics: on change + periodic
+          if (ctl.status() != prev_status || r.src != prev_src) id(state_changed).execute();
+          static uint32_t last_pub = 0;
+          if (m.connected() && now - last_pub >= (uint32_t) (id(mqtt_publish_interval).state * 1000.0f)) {
+            last_pub = now;
+            id(publish_state).execute();
+          }
+
+  # ---- MQTT bridge: connection housekeeping + incoming messages ----------
+  - interval: 100ms
+    then:
+      - lambda: |-
+          auto &m = tstat::mqtt();
+          m.loop();
+          auto &eh = tstat::ecowitt_http();
+          eh.configure(id(ecowitt_http_enabled).state, (uint16_t) id(ecowitt_http_port).state);
+          eh.loop();
+
+          // Ecowitt data, from the MQTT topic or pushed over HTTP: key=value&... in degF / inHg
+          auto handle_ecowitt = [&](const std::string &payload, const char *origin) -> bool {
+            {  // the gateway's UTC time keeps the clock set when NTP is not available
+              std::string du;
+              int64_t ue;
+              if (tstat::form_value(payload, "dateutc", du) && tstat::parse_utc_datetime(du, ue)) tstat::rtc().ecowitt_time(ue);
+            }
+            float t, h, p_rel, p_abs;
+            const int ch = (int) id(ecowitt_sensor).active_index().value_or(0);
+            if (tstat::parse_ecowitt(payload, ch, t, h, p_rel, p_abs) &&
+                tstat::sources().ecowitt_reading(t, h, p_rel, p_abs, millis())) {
+              id(ecowitt_temperature).publish_state(t);
+              if (tstat::plausible_humidity(h)) id(ecowitt_humidity).publish_state(h);
+              const float p = id(ecowitt_pressure_type).active_index().value_or(0) == 0 ? p_rel : p_abs;
+              if (tstat::plausible_pressure(p)) id(ecowitt_pressure).publish_state(p);
+              return true;
+            }
+            if (payload.find('=') != std::string::npos) {
+              static uint32_t last_warn = 0;
+              if (last_warn == 0 || millis() - last_warn > 300000) {
+                last_warn = millis() | 1;
+                ESP_LOGW("tstat", "Ecowitt data from %s has no value for sensor '%s'", origin, tstat::ecowitt_sensor_key(ch));
+              }
+            }
+            return false;
+          };
+          eh.drain([&](const std::string &payload) {
+            std::string station;
+            if (!tstat::form_value(payload, "stationtype", station)) tstat::form_value(payload, "model", station);
+            handle_ecowitt(payload, "HTTP");
+            eh.note_received(station);
+            // built-in MQTT server: pass the upload on to the other thermostats
+            // (gateways without MQTT, e.g. GW1000 / GW1100), on the Ecowitt topic
+            const std::string et = tstat::trim(id(ecowitt_topic).state);
+            if (tstat::broker().running() && !et.empty())
+              tstat::broker().publish(tstat::broker_topic_from_filter(et), payload, false);
+          });
+          {
+            auto &srv = tstat::broker();
+            const std::string ss = srv.status(), sc = srv.client_list();
+            if (!id(mqtt_server_status).has_state() || id(mqtt_server_status).state != ss) id(mqtt_server_status).publish_state(ss);
+            if (!id(mqtt_server_clients).has_state() || id(mqtt_server_clients).state != sc) id(mqtt_server_clients).publish_state(sc);
+          }
+          {
+            const std::string hs = eh.status();
+            if (id(ecowitt_http_status).state != hs) id(ecowitt_http_status).publish_state(hs);
+          }
+
+          if (m.take_connected_event()) {
+            ESP_LOGI("tstat", "MQTT connected, publishing state on '%s/...'", m.prefix().c_str());
+            m.flush_clear_retained();  // pending after "MQTT retain" was switched off
+            id(publish_all).execute();
+          }
+
+          // helpers for incoming commands -------------------------------------
+          // note: an id reference without a following dot is a pointer in ESPHome lambdas
+          auto set_number = [](number::Number *n, const std::string &v) -> bool {
+            float f;
+            if (!tstat::parse_float(v, f)) return false;
+            f = tstat::clampv(f, n->traits.get_min_value(), n->traits.get_max_value());
+            n->make_call().set_value(f).perform();
+            return true;
+          };
+          auto set_switch = [](switch_::Switch *sw, const std::string &v) -> bool {
+            bool b;
+            if (!tstat::parse_bool(v, b)) return false;
+            if (b) sw->turn_on(); else sw->turn_off();
+            return true;
+          };
+          auto set_text = [](text::Text *t, const std::string &v) -> bool {
+            std::string s = tstat::trim(v);
+            const size_t maxl = (size_t) t->traits.get_max_length();
+            if (s.size() > maxl) s.resize(maxl);
+            t->make_call().set_value(s).perform();
+            return true;
+          };
+          // value may be an option keyword or the option index
+          auto set_select = [](select::Select *sel, const std::string &v,
+                               std::initializer_list<std::pair<const char *, size_t>> map) -> bool {
+            const std::string k = tstat::lower(tstat::trim(v));
+            for (const auto &e : map) {
+              if (k == e.first) {
+                sel->make_call().set_index(e.second).perform();
+                return true;
+              }
+            }
+            float f;
+            if (tstat::parse_float(k, f) && f >= 0 && (size_t) f < sel->size()) {
+              sel->make_call().set_index((size_t) f).perform();
+              return true;
+            }
+            return false;
+          };
+
+          auto apply = [&](const std::string &key_in, const std::string &val) {
+            const std::string key = tstat::lower(tstat::trim(key_in));
+            bool ok = false;
+            if (key == "setpoint") ok = set_number(id(setpoint), val);
+            else if (key == "enabled" || key == "thermostat" || key == "power") ok = set_switch(id(thermostat_enabled), val);
+            else if (key == "mode") ok = set_select(id(operating_mode), val, {{"heat", 0}, {"heating", 0}, {"cool", 1}, {"cooling", 1}});
+            else if (key == "profile" || key == "control_profile") ok = set_select(id(control_profile), val, {{"heat_pump", 0}, {"heatpump", 0}, {"heat-pump", 0}, {"heat pump", 0}, {"boiler", 1}, {"custom", 2}});
+            else if (key == "output") ok = set_select(id(output_route), val, {{"relay", 0}, {"mqtt", 1}, {"both", 2}, {"relay+mqtt", 2}, {"relay + mqtt", 2}, {"relay_mqtt", 2}, {"opentherm", 3}, {"ot", 3}});
+            else if (key == "setpoint_max" || key == "setpoint_maximum") ok = set_number(id(setpoint_limit), val);
+            else if (key == "flow_min") ok = set_number(id(flow_temp_min), val);
+            else if (key == "flow_max") ok = set_number(id(flow_temp_max), val);
+            else if (key == "algorithm") ok = set_select(id(control_algorithm), val, {{"hysteresis", 0}, {"hyst", 0}, {"pid", 1}});
+            else if (key == "hysteresis") ok = set_number(id(hysteresis), val);
+            else if (key == "kp") ok = set_number(id(pid_kp), val);
+            else if (key == "ki") ok = set_number(id(pid_ki), val);
+            else if (key == "kd") ok = set_number(id(pid_kd), val);
+            else if (key == "pid_cycle_time") ok = set_number(id(pid_cycle_time), val);
+            else if (key == "min_on_time") ok = set_number(id(minimum_on_time), val);
+            else if (key == "min_off_time") ok = set_number(id(minimum_off_time), val);
+            else if (key == "autotune_rule") ok = set_select(id(autotune_rule), val, {{"ziegler-nichols", 0}, {"zn", 0}, {"tyreus-luyben", 1}, {"tl", 1}, {"no-overshoot", 2}, {"no_overshoot", 2}});
+            else if (key == "autotune_noise_band") ok = set_number(id(autotune_noise_band), val);
+            else if (key == "autotune_max_rise") ok = set_number(id(autotune_max_rise), val);
+            else if (key == "autotune_max_fall") ok = set_number(id(autotune_max_fall), val);
+            else if (key == "autotune_cycles") ok = set_number(id(autotune_cycles), val);
+            else if (key == "autotune") {
+              const std::string v = tstat::lower(tstat::trim(val));
+              bool b = false;
+              if (v == "start" || (tstat::parse_bool(v, b) && b)) { id(autotune_start).press(); ok = true; }
+              else if (v == "stop" || v == "cancel" || tstat::parse_bool(v, b)) { id(autotune_stop).press(); ok = true; }
+            }
+            else if (key == "sensor_source") ok = set_select(id(temperature_source), val, {{"sht3x", 0}, {"sht", 0}, {"env3", 0}, {"enviii", 0}, {"local", 0}, {"i2c", 0}, {"mqtt", 1}, {"json", 1}, {"ecowitt", 2}});
+            else if (key == "ecowitt_topic") ok = set_text(id(ecowitt_topic), val);
+            else if (key == "ecowitt_sensor") ok = set_select(id(ecowitt_sensor), val, {{"gateway", 0}, {"indoor", 0}, {"ch1", 1}, {"ch2", 2}, {"ch3", 3}, {"ch4", 4}, {"ch5", 5}, {"ch6", 6}, {"ch7", 7}, {"ch8", 8}, {"outdoor", 9}});
+            else if (key == "ecowitt_pressure") ok = set_select(id(ecowitt_pressure_type), val, {{"relative", 0}, {"rel", 0}, {"absolute", 1}, {"abs", 1}});
+            else if (key == "ecowitt_http") ok = set_switch(id(ecowitt_http_enabled), val);
+            else if (key == "ecowitt_http_port") ok = set_number(id(ecowitt_http_port), val);
+            else if (key == "setpoint_mode") ok = set_select(id(setpoint_mode), val, {{"manual", 0}, {"off", 0}, {"schedule", 1}, {"auto", 1}, {"chrono", 1}});
+            else if (key == "ntp_server") ok = set_text(id(ntp_server), val);
+            else if (key == "timezone" || key == "time_zone") ok = set_text(id(time_zone), val);
+            else if (key.rfind("schedule_", 0) == 0 && tstat::day_index(key.substr(9)) >= 0) {
+              text::Text *days[7] = {id(schedule_monday), id(schedule_tuesday), id(schedule_wednesday), id(schedule_thursday), id(schedule_friday), id(schedule_saturday), id(schedule_sunday)};
+              ok = set_text(days[tstat::day_index(key.substr(9))], val);
+            }
+            else if (key == "sensor_topic") ok = set_text(id(mqtt_sensor_topic), val);
+            else if (key == "sensor_timeout") ok = set_number(id(mqtt_sensor_timeout), val);
+            else if (key == "sht_temp_offset") ok = set_number(id(sht3x_temperature_offset), val);
+            else if (key == "sht_hum_offset") ok = set_number(id(sht3x_humidity_offset), val);
+            else if (key == "mqtt_temp_offset") ok = set_number(id(mqtt_temperature_offset), val);
+            else if (key == "mqtt_hum_offset") ok = set_number(id(mqtt_humidity_offset), val);
+            else if (key == "altitude") ok = set_number(id(altitude_m), val);
+            else if (key == "sea_level_local") ok = set_switch(id(sea_level_local), val);
+            else if (key == "sea_level_mqtt") ok = set_switch(id(sea_level_mqtt), val);
+            else if (key == "publish_interval") ok = set_number(id(mqtt_publish_interval), val);
+            else if (key == "status_led" || key == "led") ok = set_switch(id(status_led_enabled), val);
+            else if (key == "mqtt_enabled") ok = set_switch(id(mqtt_enabled), val);
+            else if (key == "mqtt_broker") ok = set_text(id(mqtt_broker), val);
+            else if (key == "mqtt_port") ok = set_number(id(mqtt_port), val);
+            else if (key == "mqtt_username") ok = set_text(id(mqtt_username), val);
+            else if (key == "mqtt_password") ok = set_text(id(mqtt_password), val);
+            else if (key == "mqtt_client_id") ok = set_text(id(mqtt_client_id), val);
+            else if (key == "topic_prefix") ok = set_text(id(mqtt_topic_prefix), val);
+            else if (key == "mqtt_security") ok = set_select(id(mqtt_security), val, {{"none", 0}, {"tcp", 0}, {"tls_bundle", 1}, {"tls", 1}, {"bundle", 1}, {"tls_ca", 2}, {"ca", 2}, {"tls_insecure", 3}, {"insecure", 3}});
+            else if (key == "mqtt_verify_hostname") ok = set_switch(id(mqtt_verify_hostname), val);
+            else if (key == "mqtt_retain" || key == "retain") ok = set_switch(id(mqtt_retain), val);
+            else if (key == "mqtt_server") ok = set_switch(id(mqtt_server_enabled), val);
+            else if (key == "mqtt_server_port") ok = set_number(id(mqtt_server_port), val);
+            else if (key == "mqtt_server_username") ok = set_text(id(mqtt_server_username), val);
+            else if (key == "mqtt_server_password") ok = set_text(id(mqtt_server_password), val);
+            else if (key == "relay_inverted") ok = set_switch(id(relay_logic_inverted), val);
+            else if (key == "restart") { bool b; if (tstat::parse_bool(val, b) && b) { id(restart_btn).press(); ok = true; } }
+            else if (key == "factory_reset") { if (tstat::trim(val) == "CONFIRM") { id(factory_reset_pending) = true; id(factory_reset_btn).press(); ok = true; } }
+            else if (key == "refresh") { id(publish_all).execute(); ok = true; }
+            if (!ok) ESP_LOGW("tstat", "MQTT command rejected: %s = '%s'", key.c_str(), val.c_str());
+            tstat::mqtt().publish("event", tstat::JsonOut()
+                .str("event", "set").str("key", key).boolean("ok", ok).done(), false, 1);
+          };
+
+          m.drain([&](const std::string &topic, const std::string &payload) {
+            bool handled = false;
+            if (m.is_ecowitt_topic(topic)) {  // Ecowitt gateway publishing on MQTT
+              handled = true;
+              handle_ecowitt(payload, topic.c_str());
+            }
+            if (m.is_sensor_topic(topic) && (!handled || (!payload.empty() && payload[0] == '{'))) {
+              handled = true;
+              float t, h, p;
+              if (tstat::parse_sensor_json(payload, t, h, p) && tstat::sources().mqtt_reading(t, h, p, millis())) {
+                id(mqtt_sensor_temperature).publish_state(t);
+                if (!std::isnan(h)) id(mqtt_sensor_humidity).publish_state(h);
+                if (tstat::plausible_pressure(p)) id(mqtt_sensor_pressure).publish_state(p);
+              } else {
+                ESP_LOGW("tstat", "Invalid sensor payload on '%s': %.80s", topic.c_str(), payload.c_str());
+              }
+            }
+            if (handled) return;
+            std::string key;
+            if (m.command_key(topic, key)) {
+              if (key.empty()) {
+                std::vector<std::pair<std::string, std::string>> kv;
+                if (!tstat::parse_bulk_json(payload, kv)) {
+                  ESP_LOGW("tstat", "Invalid JSON on '%s'", topic.c_str());
+                  return;
+                }
+                // profile and setpoint maximum first: the other values of the
+                // same message belong to the profile named, and a setpoint above
+                // 35 needs its maximum raised before
+                auto first = [](const std::string &k) {
+                  const std::string l = tstat::lower(tstat::trim(k));
+                  return l == "profile" || l == "control_profile" || l == "setpoint_max" || l == "setpoint_maximum";
+                };
+                for (const auto &p : kv) if (first(p.first)) apply(p.first, p.second);
+                for (const auto &p : kv) if (!first(p.first)) apply(p.first, p.second);
+              } else {
+                apply(key, tstat::command_value(key, payload));
+              }
+            }
+          });

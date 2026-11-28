@@ -1,0 +1,81 @@
+name: OpenTherm report
+description: How the OpenTherm output works with your boiler (please report it also when everything works)
+title: "OpenTherm: <boiler brand and model>"
+labels: ["opentherm"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The OpenTherm output has been tested only against the boiler simulator so far
+        (`opentherm-boiler-sim.yaml`): every report with a real boiler matters, including "it just works".
+  - type: input
+    id: boiler
+    attributes:
+      label: Boiler brand and model
+    validations:
+      required: true
+  - type: input
+    id: adapter
+    attributes:
+      label: OpenTherm adapter
+      placeholder: "Ihor Melnyk OpenTherm Adapter, DIYLESS, own design, ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: board
+    attributes:
+      label: Thermostat board
+      options:
+        - "ESP32-S3 (smart-thermostat.yaml)"
+        - "M5Stack AtomS3 Lite (thermostat-m5.yaml)"
+        - "Shelly 1 Gen3 (thermostat-shelly1g3.yaml)"
+        - "Other"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version and ESPHome version
+      placeholder: "1.9.0, ESPHome 2026.11.1"
+  - type: dropdown
+    id: status
+    attributes:
+      label: "OpenTherm status (Settings, OpenTherm boiler card)"
+      options:
+        - "Connected, flame on / flame off"
+        - "No response from the boiler"
+        - "Boiler fault"
+        - "Waiting for the boiler"
+        - "Other"
+    validations:
+      required: true
+  - type: checkboxes
+    id: readings
+    attributes:
+      label: Readings shown by the thermostat
+      options:
+        - label: Boiler flow temperature
+        - label: Boiler return temperature
+        - label: Boiler modulation
+        - label: Boiler flame
+        - label: Boiler hot water (while a hot water tap is open)
+  - type: dropdown
+    id: follows
+    attributes:
+      label: Does the boiler follow the flow setpoint?
+      options:
+        - "Yes"
+        - "No"
+        - "Not checked"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        A few minutes of the thermostat log (Settings, Logs, or `esphome logs`). For the frame-by-frame view,
+        change `opentherm: ERROR` to `opentherm: DEBUG` under `logger: logs:` in the YAML.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else

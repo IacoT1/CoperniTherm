@@ -1,0 +1,1190 @@
+// =============================================================================
+//  Smart Thermostat - control core
+//  ---------------------------------------------------------------------------
+//  Pure C++ (no ESPHome / ESP-IDF dependency) so it can be unit-tested on a PC.
+//  Contains:
+//    * Sources     - SHT3x / MQTT sample store, freshness check, MQTT->SHT3x
+//                    automatic fallback, calibration offsets
+//    * Pid         - PID with derivative-on-measurement, filtered D term and
+//                    anti-windup (conditional integration + clamp 0..1)
+//    * AutoTune    - relay (Astrom-Hagglund) auto-tuner with ZN / Tyreus-Luyben /
+//                    no-overshoot tuning rules
+//    * Controller  - hysteresis or PID control, heating or cooling, time-
+//                    proportioning relay for PID, minimum ON / OFF times,
+//                    fail-safe (relay forced OFF on any fault)
+//    * led_color() - diagnostic colour of the on-board WS2812 LED
+// =============================================================================
+#pragma once
+
+#include <algorithm>
+#include <utility>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace tstat {
+
+// ----------------------------------------------------------------- enums ----
+enum Direction : uint8_t { DIR_HEAT = 0, DIR_COOL = 1 };
+enum Algorithm : uint8_t { ALGO_HYSTERESIS = 0, ALGO_PID = 1 };
+enum SourcePref : uint8_t { SRC_SHT3X = 0, SRC_MQTT = 1, SRC_ECOWITT = 2 };  // SHT3x = local ENV III
+enum ActiveSource : uint8_t {
+  ACTIVE_NONE = 0,
+  ACTIVE_SHT3X = 1,           // local ENV III (SHT30 + QMP6988)
+  ACTIVE_MQTT = 2,            // MQTT JSON sensor
+  ACTIVE_SHT3X_FALLBACK = 3,  // remote source selected but timed out -> ENV III
+  ACTIVE_ECOWITT = 4,         // Ecowitt gateway via MQTT
+};
+// origin / kind of the pressure in use (informative)
+enum PressureSource : uint8_t {
+  PRES_NONE = 0,
+  PRES_LOCAL = 1,          // QMP6988, absolute (station) pressure
+  PRES_LOCAL_SEA = 2,      // QMP6988 reduced to sea level (altitude)
+  PRES_MQTT = 3,           // MQTT JSON, as received
+  PRES_MQTT_SEA = 4,       // MQTT JSON reduced to sea level (altitude)
+  PRES_ECOWITT_REL = 5,    // Ecowitt baromrelin (sea level, gateway calibration)
+  PRES_ECOWITT_ABS = 6,    // Ecowitt baromabsin (station)
+};
+inline const char *pressure_source_text(PressureSource s) {
+  switch (s) {
+    case PRES_LOCAL: return "ENV III, absolute";
+    case PRES_LOCAL_SEA: return "ENV III, sea level (altitude)";
+    case PRES_MQTT: return "MQTT, as received";
+    case PRES_MQTT_SEA: return "MQTT, sea level (altitude)";
+    case PRES_ECOWITT_REL: return "Ecowitt, relative";
+    case PRES_ECOWITT_ABS: return "Ecowitt, absolute";
+    default: return "None";
+  }
+}
+// text for the "Pressure source" entity: the altitude is shown when it is used,
+// so that a sea-level switch with altitude 0 m (no reduction) is evident
+inline std::string pressure_source_label(PressureSource s, float altitude_m) {
+  std::string t = pressure_source_text(s);
+  if (s == PRES_LOCAL_SEA || s == PRES_MQTT_SEA) {
+    const size_t k = t.find(" (altitude)");
+    if (k != std::string::npos) t.erase(k);
+    char buf[48];
+    if (std::isnan(altitude_m) || altitude_m == 0.0f)
+      snprintf(buf, sizeof(buf), " (altitude 0 m: not reduced)");
+    else
+      snprintf(buf, sizeof(buf), " (%.0f m)", altitude_m);
+    t += buf;
+  }
+  return t;
+}
+inline const char *pressure_source_key(PressureSource s) {
+  switch (s) {
+    case PRES_LOCAL: return "local_absolute";
+    case PRES_LOCAL_SEA: return "local_sea_level";
+    case PRES_MQTT: return "mqtt";
+    case PRES_MQTT_SEA: return "mqtt_sea_level";
+    case PRES_ECOWITT_REL: return "ecowitt_relative";
+    case PRES_ECOWITT_ABS: return "ecowitt_absolute";
+    default: return "none";
+  }
+}
+enum TuneRule : uint8_t { RULE_ZIEGLER_NICHOLS = 0, RULE_TYREUS_LUYBEN = 1, RULE_NO_OVERSHOOT = 2 };
+enum TuneState : uint8_t { TUNE_IDLE = 0, TUNE_RUNNING = 1, TUNE_DONE = 2, TUNE_FAILED = 3 };
+enum Status : uint8_t {
+  ST_STARTING = 0,
+  ST_OFF,
+  ST_IDLE,
+  ST_HEATING,
+  ST_COOLING,
+  ST_WAITING,
+  ST_FAULT,
+  ST_AUTOTUNE,
+  ST_OVERHEAT,
+};
+
+inline const char *status_text(Status s) {
+  switch (s) {
+    case ST_STARTING: return "Starting";
+    case ST_OFF: return "Off";
+    case ST_IDLE: return "Idle";
+    case ST_HEATING: return "Heating";
+    case ST_COOLING: return "Cooling";
+    case ST_WAITING: return "Waiting (anti short-cycle)";
+    case ST_FAULT: return "Sensor fault";
+    case ST_AUTOTUNE: return "Autotuning";
+    case ST_OVERHEAT: return "Overheat protection";
+  }
+  return "Unknown";
+}
+inline const char *status_key(Status s) {
+  switch (s) {
+    case ST_STARTING: return "starting";
+    case ST_OFF: return "off";
+    case ST_IDLE: return "idle";
+    case ST_HEATING: return "heating";
+    case ST_COOLING: return "cooling";
+    case ST_WAITING: return "waiting";
+    case ST_FAULT: return "fault";
+    case ST_AUTOTUNE: return "autotune";
+    case ST_OVERHEAT: return "overheat";
+  }
+  return "unknown";
+}
+inline const char *source_text(ActiveSource s) {
+  switch (s) {
+    case ACTIVE_SHT3X: return "ENV III";
+    case ACTIVE_MQTT: return "MQTT";
+    case ACTIVE_SHT3X_FALLBACK: return "ENV III (fallback)";
+    case ACTIVE_ECOWITT: return "Ecowitt";
+    default: return "None";
+  }
+}
+inline const char *source_key(ActiveSource s) {
+  switch (s) {
+    case ACTIVE_SHT3X: return "sht3x";
+    case ACTIVE_MQTT: return "mqtt";
+    case ACTIVE_SHT3X_FALLBACK: return "sht3x_fallback";
+    case ACTIVE_ECOWITT: return "ecowitt";
+    default: return "none";
+  }
+}
+
+inline const char *source_pref_key(int p) {
+  switch (p) {
+    case SRC_MQTT: return "mqtt";
+    case SRC_ECOWITT: return "ecowitt";
+    default: return "sht3x";
+  }
+}
+// key names of the "Ecowitt sensor" select options (0 = gateway, 1..8 = CH1..CH8, 9 = outdoor)
+inline const char *ecowitt_sensor_key(int i) {
+  static const char *const k[] = {"gateway", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8", "outdoor"};
+  return (i >= 0 && i <= 9) ? k[i] : "gateway";
+}
+
+template<typename T> inline T clampv(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// --------------------------------------------------------------- Sources ----
+struct Sample {
+  float v = NAN;
+  uint32_t t = 0;
+  bool has = false;
+  void set(float value, uint32_t now) {
+    if (std::isnan(value)) return;  // a NaN never refreshes a sample
+    v = value;
+    t = now;
+    has = true;
+  }
+  bool fresh(uint32_t now, uint32_t max_age_ms) const { return has && (uint32_t) (now - t) <= max_age_ms; }
+};
+
+inline bool plausible_temperature(float t) { return !std::isnan(t) && t > -40.0f && t < 125.0f; }
+inline bool plausible_humidity(float h) { return !std::isnan(h) && h >= 0.0f && h <= 100.0f; }
+inline bool plausible_pressure(float p) { return !std::isnan(p) && p >= 300.0f && p <= 1100.0f; }  // hPa
+
+// Station (absolute) pressure -> sea-level pressure, international standard
+// atmosphere: p0 = p * (1 - 0.0065 h / 288.15) ^ -5.25588   (h in metres)
+inline float sea_level_pressure(float p, float altitude_m) {
+  if (std::isnan(p) || std::isnan(altitude_m) || altitude_m == 0.0f) return p;
+  const float k = 1.0f - 0.0065f * altitude_m / 288.15f;
+  if (k <= 0.0f) return p;
+  return p * std::pow(k, -5.25588f);
+}
+
+struct SourceResult {
+  ActiveSource src = ACTIVE_NONE;
+  float temperature = NAN;
+  float humidity = NAN;
+  float pressure = NAN;  // hPa, informative only (not used for control)
+  bool pressure_sea_level = false;  // pressure reduced to sea level
+  PressureSource pressure_src = PRES_NONE;
+};
+
+struct SourceConfig {
+  SourcePref pref = SRC_SHT3X;
+  uint32_t mqtt_timeout_ms = 120000;
+  uint32_t sht_timeout_ms = 35000;
+  float sht_t_off = 0, sht_h_off = 0, mqtt_t_off = 0, mqtt_h_off = 0;
+  float altitude_m = 0;            // installation altitude for sea-level reduction
+  bool sea_level_local = false;    // reduce the QMP6988 (station) pressure to sea level
+  bool sea_level_mqtt = false;     // reduce the MQTT pressure to sea level
+  bool ecowitt_relative = true;    // Ecowitt pressure is the relative (sea-level) value
+};
+
+class Sources {
+ public:
+  Sample sht_t, sht_h, mqtt_t, mqtt_h;
+  Sample local_p, mqtt_p;  // QMP6988 (ENV III) and MQTT pressure
+  Sample eco_t, eco_h, eco_p_rel, eco_p_abs;  // Ecowitt gateway (already converted to degC / % / hPa)
+
+  void sht_temperature(float v, uint32_t now) {
+    if (plausible_temperature(v)) sht_t.set(v, now);
+  }
+  void sht_humidity(float v, uint32_t now) {
+    if (plausible_humidity(v)) sht_h.set(v, now);
+  }
+  void local_pressure(float v, uint32_t now) {
+    if (plausible_pressure(v)) local_p.set(v, now);
+  }
+  // returns false when the temperature is missing / implausible
+  // (humidity and pressure are optional in the MQTT payload)
+  bool mqtt_reading(float t, float h, float p, uint32_t now) {
+    if (!plausible_temperature(t)) return false;
+    mqtt_t.set(t, now);
+    if (plausible_humidity(h)) mqtt_h.set(h, now);
+    if (plausible_pressure(p)) mqtt_p.set(p, now);
+    return true;
+  }
+  // both Ecowitt pressures are kept: the relative / absolute choice applies at once
+  bool ecowitt_reading(float t, float h, float p_rel, float p_abs, uint32_t now) {
+    if (!plausible_temperature(t)) return false;
+    eco_t.set(t, now);
+    if (plausible_humidity(h)) eco_h.set(h, now);
+    if (plausible_pressure(p_rel)) eco_p_rel.set(p_rel, now);
+    if (plausible_pressure(p_abs)) eco_p_abs.set(p_abs, now);
+    return true;
+  }
+  // last Ecowitt pressure of the requested kind (NAN if never received)
+  float ecowitt_pressure(bool relative) const {
+    const Sample &s = relative ? eco_p_rel : eco_p_abs;
+    return s.has ? s.v : NAN;
+  }
+
+  SourceResult select(uint32_t now, const SourceConfig &c) const {
+    SourceResult r;
+    const bool sht_ok = sht_t.fresh(now, c.sht_timeout_ms);
+    const bool sht_h_ok = sht_h.fresh(now, c.sht_timeout_ms);
+    const bool mq_ok = mqtt_t.fresh(now, c.mqtt_timeout_ms);
+    const bool mq_h_ok = mqtt_h.fresh(now, c.mqtt_timeout_ms);
+    const bool eco_ok = eco_t.fresh(now, c.mqtt_timeout_ms);
+    const bool eco_h_ok = eco_h.fresh(now, c.mqtt_timeout_ms);
+    if (c.pref == SRC_MQTT && mq_ok) {
+      r.src = ACTIVE_MQTT;
+      r.temperature = mqtt_t.v + c.mqtt_t_off;
+      if (mq_h_ok)
+        r.humidity = mqtt_h.v + c.mqtt_h_off;
+      else if (sht_h_ok)
+        r.humidity = sht_h.v + c.sht_h_off;
+    } else if (c.pref == SRC_ECOWITT && eco_ok) {
+      // remote sensors share the MQTT calibration offsets
+      r.src = ACTIVE_ECOWITT;
+      r.temperature = eco_t.v + c.mqtt_t_off;
+      if (eco_h_ok)
+        r.humidity = eco_h.v + c.mqtt_h_off;
+      else if (sht_h_ok)
+        r.humidity = sht_h.v + c.sht_h_off;
+    } else if (sht_ok) {
+      r.src = (c.pref == SRC_SHT3X) ? ACTIVE_SHT3X : ACTIVE_SHT3X_FALLBACK;
+      r.temperature = sht_t.v + c.sht_t_off;
+      if (sht_h_ok) r.humidity = sht_h.v + c.sht_h_off;
+    }
+    if (!std::isnan(r.humidity)) r.humidity = clampv(r.humidity, 0.0f, 100.0f);
+    // pressure follows the active source like humidity: MQTT value while the MQTT
+    // sensor is in use (if it sends one), otherwise the local QMP6988
+    const Sample &eco_p = c.ecowitt_relative ? eco_p_rel : eco_p_abs;
+    if (r.src == ACTIVE_MQTT && mqtt_p.fresh(now, c.mqtt_timeout_ms)) {
+      r.pressure = c.sea_level_mqtt ? sea_level_pressure(mqtt_p.v, c.altitude_m) : mqtt_p.v;
+      r.pressure_sea_level = c.sea_level_mqtt;
+      r.pressure_src = c.sea_level_mqtt ? PRES_MQTT_SEA : PRES_MQTT;
+    } else if (r.src == ACTIVE_ECOWITT && eco_p.fresh(now, c.mqtt_timeout_ms)) {
+      // Ecowitt: the gateway sends both values, the selection picks one
+      r.pressure = eco_p.v;
+      r.pressure_sea_level = c.ecowitt_relative;
+      r.pressure_src = c.ecowitt_relative ? PRES_ECOWITT_REL : PRES_ECOWITT_ABS;
+    } else if (local_p.fresh(now, c.sht_timeout_ms)) {
+      // local ENV III: also used when the remote source sends no pressure
+      r.pressure = c.sea_level_local ? sea_level_pressure(local_p.v, c.altitude_m) : local_p.v;
+      r.pressure_sea_level = c.sea_level_local;
+      r.pressure_src = c.sea_level_local ? PRES_LOCAL_SEA : PRES_LOCAL;
+    }
+    return r;
+  }
+};
+
+// ------------------------------------------------------------------- PID ----
+// Output range 0..1 (fraction of the time-proportioning cycle).
+// Units (same as the ESPHome PID climate): Kp [1/degC], Ki [1/(degC*s)], Kd [s/degC]
+class Pid {
+ public:
+  float kp = 0.5f, ki = 0.0005f, kd = 0.0f;
+
+  void reset() {
+    integral_ = 0;
+    d_filt_ = 0;
+    has_last_ = false;
+    p_ = i_ = d_ = out_ = 0;
+  }
+  // sign = +1 heating, -1 cooling
+  float update(float sp, float pv, float dt_s, float sign) {
+    const float e = sign * (sp - pv);
+    const float y = sign * pv;  // oriented process value: more output -> y rises
+    // derivative on measurement, low-pass filtered (tau = Td/8, bounded)
+    float dy = 0;
+    if (has_last_ && dt_s > 0) {
+      const float raw = (y - last_y_) / dt_s;
+      float td = kp > 1e-6f ? kd / kp : 0.0f;
+      float tau = clampv(td / 8.0f, 2.0f * dt_s, 300.0f);
+      const float a = dt_s / (tau + dt_s);
+      d_filt_ += a * (raw - d_filt_);
+      dy = d_filt_;
+    }
+    last_y_ = y;
+    has_last_ = true;
+
+    p_ = kp * e;
+    d_ = -kd * dy;
+    float i_new = clampv(integral_ + ki * e * dt_s, 0.0f, 1.0f);
+    const float u_new = p_ + i_new + d_;
+    // conditional integration: never wind further into saturation
+    const bool sat_high = (u_new > 1.0f && e > 0);
+    const bool sat_low = (u_new < 0.0f && e < 0);
+    if (!sat_high && !sat_low) integral_ = i_new;
+    i_ = integral_;
+    out_ = clampv(p_ + integral_ + d_, 0.0f, 1.0f);
+    return out_;
+  }
+  float output() const { return out_; }
+  float p_term() const { return p_; }
+  float i_term() const { return i_; }
+  float d_term() const { return d_; }
+
+ protected:
+  float integral_ = 0, d_filt_ = 0, last_y_ = 0;
+  bool has_last_ = false;
+  float p_ = 0, i_ = 0, d_ = 0, out_ = 0;
+};
+
+// -------------------------------------------------------------- AutoTune ----
+// Relay feedback test: the relay is switched ON when the (oriented) error is
+// above +noiseband and OFF when below -noiseband.  The ultimate gain Ku and the
+// ultimate period Pu are obtained from the resulting limit cycle.
+//  * cycles: number of complete cycles averaged for the result (1..5); one
+//    more cycle is run first and discarded (transient)
+//  * rise / fall limits: longest wait for the temperature to rise above
+//    setpoint + band, or to fall below setpoint - band (1..24 h each);
+//    the test fails if a phase takes longer
+//  * if the oscillation is not regular (period and amplitude within 25 %),
+//    the result is taken anyway after 2 x cycles + 4 cycles
+class AutoTune {
+ public:
+  static constexpr int N = 8;  // ring buffer depth (>= max cycles + 1)
+  static constexpr int MAX_CYCLES = 5;
+  static constexpr uint32_t HOUR_MS = 3600UL * 1000UL;
+
+  TuneState state = TUNE_IDLE;
+  float kp = 0, ki = 0, kd = 0, ku = 0, pu_s = 0, amplitude = 0;
+  char message[112] = "Idle";
+
+  bool running() const { return state == TUNE_RUNNING; }
+  int cycles() const { return n_on_ > 0 ? n_on_ - 1 : 0; }
+
+  void start(uint32_t now, float setpoint, float sign, float noiseband, TuneRule rule, uint32_t rise_ms = 4 * HOUR_MS,
+             uint32_t fall_ms = 4 * HOUR_MS, int cycles = 3) {
+    state = TUNE_RUNNING;
+    sp_ = setpoint;
+    sign_ = sign;
+    nb_ = std::max(0.02f, noiseband);
+    rule_ = rule;
+    rise_ms_ = clampv<uint32_t>(rise_ms, HOUR_MS, 24 * HOUR_MS);
+    fall_ms_ = clampv<uint32_t>(fall_ms, HOUR_MS, 24 * HOUR_MS);
+    cycles_ = clampv(cycles, 1, MAX_CYCLES);
+    t0_ = last_switch_ = now;
+    first_ = true;
+    n_max_ = n_min_ = n_on_ = 0;
+    std::snprintf(message, sizeof(message), "Running: waiting for first cycle");
+  }
+  void abort(const char *why) {
+    if (state != TUNE_RUNNING) return;
+    state = TUNE_FAILED;
+    std::snprintf(message, sizeof(message), "Failed: %s", why);
+  }
+  void reject(const char *why) {
+    state = TUNE_FAILED;
+    std::snprintf(message, sizeof(message), "Failed: %s", why);
+  }
+  void clear() {
+    state = TUNE_IDLE;
+    std::snprintf(message, sizeof(message), "Idle");
+  }
+  float setpoint() const { return sp_; }
+
+  // returns the relay request for this step
+  bool step(uint32_t now, float pv) {
+    if (state != TUNE_RUNNING) return false;
+    const float y = sign_ * pv, ysp = sign_ * sp_, e = ysp - y;
+    if (first_) {
+      first_ = false;
+      on_ = e > 0;
+      extreme_ = y;
+      last_switch_ = now;
+      return on_;
+    }
+    if (on_) {
+      extreme_ = std::min(extreme_, y);
+      if (e < -nb_) {
+        push_(mins_, n_min_, extreme_);
+        on_ = false;
+        extreme_ = y;
+        last_switch_ = now;
+      }
+    } else {
+      extreme_ = std::max(extreme_, y);
+      if (e > nb_) {
+        push_(maxs_, n_max_, extreme_);
+        pushu_(on_t_, n_on_, now);
+        on_ = true;
+        extreme_ = y;
+        last_switch_ = now;
+        evaluate_();
+      }
+    }
+    if (state == TUNE_RUNNING) {
+      // relay ON heats (heating) or cools (cooling): which way the temperature should go now
+      const bool rising = on_ == (sign_ > 0);
+      const uint32_t limit = rising ? rise_ms_ : fall_ms_;
+      if ((uint32_t) (now - last_switch_) > limit) {
+        state = TUNE_FAILED;
+        std::snprintf(message, sizeof(message), "Failed: temperature did not %s within %u h (relay %s)",
+                      rising ? "rise above setpoint + band" : "fall below setpoint - band", (unsigned) (limit / HOUR_MS),
+                      on_ ? "ON" : "OFF");
+      } else if (n_on_ < 2) {
+        std::snprintf(message, sizeof(message), "Running: approaching setpoint (%s)", on_ ? "relay ON" : "relay OFF");
+      }
+    }
+    return state == TUNE_RUNNING ? on_ : false;
+  }
+
+ protected:
+  float sp_ = 20, sign_ = 1, nb_ = 0.2f;
+  TuneRule rule_ = RULE_TYREUS_LUYBEN;
+  uint32_t rise_ms_ = 4 * HOUR_MS, fall_ms_ = 4 * HOUR_MS;
+  int cycles_ = 3;
+  uint32_t t0_ = 0, last_switch_ = 0;
+  bool first_ = true, on_ = false;
+  float extreme_ = 0;
+  float maxs_[N] = {}, mins_[N] = {};
+  uint32_t on_t_[N] = {};
+  int n_max_ = 0, n_min_ = 0, n_on_ = 0;
+
+  static void push_(float *buf, int &n, float v) {
+    buf[n % N] = v;
+    n++;
+  }
+  static void pushu_(uint32_t *buf, int &n, uint32_t v) {
+    buf[n % N] = v;
+    n++;
+  }
+  // i = 0 -> most recent
+  static float last_(const float *buf, int n, int i) { return buf[(n - 1 - i) % N]; }
+  static uint32_t lastu_(const uint32_t *buf, int n, int i) { return buf[(n - 1 - i) % N]; }
+
+  void evaluate_() {
+    const int cyc = n_on_ - 1;  // complete periods measured
+    if (cyc < 1) return;
+    const int m = cycles_, need = m + 1;  // the first period is a transient
+    std::snprintf(message, sizeof(message), "Running: cycle %d of %d measured", cyc, need);
+    if (n_on_ < need + 1 || n_max_ < need || n_min_ < need) return;
+    float amax = 0, amin = 0, per = 0, pmin = 1e30f, pmax = 0, kmin = 1e30f, kmax = 0;
+    for (int i = 0; i < m; i++) {
+      const float mx = last_(maxs_, n_max_, i), mn = last_(mins_, n_min_, i);
+      amax += mx;
+      amin += mn;
+      const float p = (float) (lastu_(on_t_, n_on_, i) - lastu_(on_t_, n_on_, i + 1)) / 1000.0f;
+      per += p;
+      pmin = std::min(pmin, p);
+      pmax = std::max(pmax, p);
+      const float a = (mx - mn) / 2.0f;
+      kmin = std::min(kmin, a);
+      kmax = std::max(kmax, a);
+    }
+    amax /= m;
+    amin /= m;
+    per /= m;
+    const float a = (amax - amin) / 2.0f;
+    const bool consistent = (pmax - pmin) <= 0.25f * per && (kmax - kmin) <= 0.25f * a;
+    if (!consistent && cyc < 2 * m + 4) {
+      std::snprintf(message, sizeof(message), "Running: cycle %d (waiting for stable oscillation)", cyc);
+      return;
+    }
+    if (a < 0.01f || per < 10.0f) {
+      abort("oscillation too small / too fast");
+      return;
+    }
+    const float d = 0.5f;  // relay output swings 0 <-> 1
+    const float a_eff = (a > nb_ * 1.05f) ? std::sqrt(a * a - nb_ * nb_) : a;
+    ku = 4.0f * d / (float) (M_PI * a_eff);
+    pu_s = per;
+    amplitude = a;
+    float k, ti, td;
+    switch (rule_) {
+      case RULE_ZIEGLER_NICHOLS:
+        k = 0.6f * ku;
+        ti = 0.5f * per;
+        td = 0.125f * per;
+        break;
+      case RULE_NO_OVERSHOOT:
+        k = 0.2f * ku;
+        ti = 0.5f * per;
+        td = per / 3.0f;
+        break;
+      case RULE_TYREUS_LUYBEN:
+      default:
+        k = ku / 2.2f;
+        ti = 2.2f * per;
+        td = per / 6.3f;
+        break;
+    }
+    kp = clampv(k, 0.0f, 100.0f);
+    ki = clampv(k / ti, 0.0f, 1.0f);
+    kd = clampv(k * td, 0.0f, 10000.0f);
+    state = TUNE_DONE;
+    std::snprintf(message, sizeof(message), "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)", kp, ki, kd, ku, pu_s);
+  }
+};
+
+// ------------------------------------------------------------ Controller ----
+struct Settings {
+  bool enabled = false;
+  Direction dir = DIR_HEAT;
+  Algorithm algo = ALGO_HYSTERESIS;
+  float setpoint = 20.0f;
+  float hysteresis = 0.5f;  // total band, centred on the setpoint
+  float kp = 0.5f, ki = 0.0005f, kd = 0.0f;
+  uint32_t cycle_ms = 600000;  // PID time-proportioning cycle
+  uint32_t min_on_ms = 60000;
+  uint32_t min_off_ms = 60000;
+  bool inhibit = false;  // external protection (e.g. device overheating): relay forced OFF
+  int profile = 0;       // control profile: a change resets the algorithms and stops the auto-tune
+  // OpenTherm output: always PID, and its output is used as it is (flow
+  // setpoint of a modulating boiler, see flow_setpoint()) instead of being
+  // turned into ON / OFF pulses; relay() is then the heating enable.
+  bool analog = false;
+};
+
+class Controller {
+ public:
+  static constexpr uint32_t PID_PERIOD_MS = 10000;
+  static constexpr uint32_t STARTUP_GRACE_MS = 20000;
+
+  Pid pid;
+  AutoTune tune;
+
+  void begin(uint32_t now) {
+    boot_ms_ = now;
+    last_change_ = now;  // treat boot as a relay change (compressor protection)
+    cycle_start_ = now;
+    begun_ = true;
+  }
+
+  // Start the relay auto-tuner.  Returns nullptr on success or an error text.
+  const char *start_autotune(uint32_t now, const Settings &s, float noiseband, TuneRule rule, bool temp_valid,
+                             uint32_t rise_ms = 4 * AutoTune::HOUR_MS, uint32_t fall_ms = 4 * AutoTune::HOUR_MS,
+                             int cycles = 3) {
+    if (tune.running()) return "already running";
+    if (!s.enabled) {
+      tune.reject("thermostat is off");
+      return "thermostat is off";
+    }
+    if (!temp_valid) {
+      tune.reject("no valid temperature");
+      return "no valid temperature";
+    }
+    if (s.analog && s.dir != DIR_HEAT) {
+      tune.reject("OpenTherm only heats");
+      return "OpenTherm only heats";
+    }
+    tune.start(now, s.setpoint, s.dir == DIR_HEAT ? 1.0f : -1.0f, noiseband, rule, rise_ms, fall_ms, cycles);
+    return nullptr;
+  }
+  void stop_autotune() { tune.abort("cancelled by user"); }
+
+  // Main control step, call every second.
+  void tick(uint32_t now, float temp, const Settings &in) {
+    if (!begun_) begin(now);
+    Settings s = in;
+    if (s.analog) s.algo = ALGO_PID;  // OpenTherm always modulates
+    const bool valid = plausible_temperature(temp);
+    if (valid) had_valid_ = true;
+    // grace period only until the very first valid reading after boot
+    starting_ = !valid && !had_valid_ && (uint32_t) (now - boot_ms_) < STARTUP_GRACE_MS;
+    fault_ = !valid && !starting_;
+    const float sign = (s.dir == DIR_HEAT) ? 1.0f : -1.0f;
+
+    // ---- configuration changes -> bumpless reset of the algorithms
+    if (!init_ || s.dir != last_.dir || s.algo != last_.algo || s.enabled != last_.enabled || s.profile != last_.profile ||
+        s.analog != last_.analog) {
+      pid.reset();
+      pid_first_ = true;
+      hyst_ = relay_;
+      analog_on_ = relay_;
+      cycle_start_ = now;
+      if (init_ && (s.dir != last_.dir)) tune.abort("operating mode changed");
+      if (init_ && (s.profile != last_.profile)) tune.abort("control profile changed");
+      if (init_ && !s.enabled) tune.abort("thermostat switched off");
+    }
+    if (tune.running() && std::fabs(s.setpoint - tune.setpoint()) > 0.001f) tune.abort("setpoint changed");
+    if (tune.running() && fault_) tune.abort("sensor fault");
+    if (tune.running() && s.inhibit) tune.abort("overheat protection");
+    last_ = s;
+    init_ = true;
+
+    pid.kp = s.kp;
+    pid.ki = s.ki;
+    pid.kd = s.kd;
+
+    bool want = false;
+    // OpenTherm drives a boiler: in Cooling mode it never asks for heat
+    const bool ot_cool = s.analog && s.dir != DIR_HEAT;
+    const bool force_off = !s.enabled || !valid || s.inhibit || ot_cool;
+    pid_active_ = (s.algo == ALGO_PID) && !tune.running();
+    if (!force_off) {
+      if (tune.running()) {
+        want = tune.step(now, temp);
+      } else if (s.algo == ALGO_HYSTERESIS) {
+        const float e = sign * (s.setpoint - temp);
+        const float half = std::max(0.05f, s.hysteresis) / 2.0f;
+        if (e >= half - 1e-4f)
+          hyst_ = true;
+        else if (e <= -half + 1e-4f)
+          hyst_ = false;
+        want = hyst_;
+      } else {
+        if (pid_first_ || (uint32_t) (now - last_pid_) >= PID_PERIOD_MS) {
+          float dt = pid_first_ ? PID_PERIOD_MS / 1000.0f : (float) (now - last_pid_) / 1000.0f;
+          if (dt > 120.0f) dt = PID_PERIOD_MS / 1000.0f;  // after a long pause
+          u_ = pid.update(s.setpoint, temp, dt, sign);
+          last_pid_ = now;
+          pid_first_ = false;
+        }
+        want = s.analog ? analog_demand_(u_) : pwm_(now, u_, s);
+      }
+    } else {
+      if (!s.enabled) {
+        pid.reset();
+        pid_first_ = true;
+      }
+      u_ = 0;
+      hyst_ = false;
+      analog_on_ = false;
+    }
+    demand_ = want;
+
+    // ---- relay gate: fail-safe and minimum ON / OFF times
+    const bool before = relay_;
+    if (force_off) {
+      relay_ = false;
+    } else if (want != relay_) {
+      const uint32_t since = now - last_change_;
+      if (want && since >= s.min_off_ms) relay_ = true;
+      if (!want && since >= s.min_on_ms) relay_ = false;
+    }
+    if (relay_ != before) last_change_ = now;
+    changed_ = relay_ != before;
+    blocked_ = (want != relay_);
+
+    // ---- status
+    if (s.inhibit)
+      status_ = ST_OVERHEAT;
+    else if (starting_)
+      status_ = ST_STARTING;
+    else if (fault_)
+      status_ = ST_FAULT;
+    else if (!s.enabled)
+      status_ = ST_OFF;
+    else if (tune.running())
+      status_ = ST_AUTOTUNE;
+    else if (relay_)
+      status_ = (s.dir == DIR_HEAT) ? ST_HEATING : ST_COOLING;
+    else if (want && blocked_)
+      status_ = ST_WAITING;
+    else
+      status_ = ST_IDLE;
+  }
+
+  bool relay() const { return relay_; }
+  bool relay_changed() const { return changed_; }
+  bool demand() const { return demand_; }
+  bool fault() const { return fault_; }
+  bool starting() const { return starting_; }
+  bool pid_active() const { return pid_active_; }
+  float pid_output() const { return pid_active_ ? u_ : NAN; }
+  Status status() const { return status_; }
+  // OpenTherm flow (supply water) setpoint in degC: 0 = heating off (the boiler
+  // enables central heating only with a setpoint above 0). PID output 0..1 ->
+  // tmin..tmax; during the auto-tune (ON / OFF steps) and with the heating
+  // enabled by the minimum ON time, the extremes of the range.
+  float flow_setpoint(float tmin, float tmax) const {
+    if (!relay_) return 0.0f;
+    if (tmax < tmin) std::swap(tmin, tmax);
+    if (!pid_active_) return tmax;
+    const float t = tmin + clampv(u_, 0.0f, 1.0f) * (tmax - tmin);
+    return std::round(t * 10.0f) / 10.0f;
+  }
+
+ protected:
+  // modulating output: heating enabled from 1 % of PID output, disabled at 0.2 %
+  bool analog_demand_(float u) {
+    if (u >= 0.01f)
+      analog_on_ = true;
+    else if (u <= 0.002f)
+      analog_on_ = false;
+    return analog_on_;
+  }
+  bool pwm_(uint32_t now, float u, const Settings &s) {
+    const uint32_t cycle = std::max<uint32_t>(s.cycle_ms, 10000);
+    uint32_t el = now - cycle_start_;
+    if (el >= cycle) {
+      cycle_start_ = now;
+      el = 0;
+    }
+    uint32_t on = (uint32_t) (clampv(u, 0.0f, 1.0f) * (float) cycle);
+    if (on < s.min_on_ms) on = 0;                                // too short to be worth a pulse
+    if (on > 0 && (cycle - on) < s.min_off_ms) on = cycle;      // off-gap too short -> stay ON
+    if (u >= 0.999f) on = cycle;
+    return el < on;
+  }
+
+  bool begun_ = false, init_ = false;
+  Settings last_{};
+  uint32_t boot_ms_ = 0, last_change_ = 0, cycle_start_ = 0, last_pid_ = 0;
+  bool pid_first_ = true;
+  bool relay_ = false, changed_ = false, blocked_ = false, demand_ = false, hyst_ = false, analog_on_ = false;
+  bool fault_ = false, starting_ = true, pid_active_ = false, had_valid_ = false;
+  float u_ = 0;
+  Status status_ = ST_STARTING;
+};
+
+// ------------------------------------------------------------- LED codes ----
+struct RGB {
+  uint8_t r, g, b;
+};
+struct LedInputs {
+  bool factory_reset = false;   // reset triggered (solid white)
+  bool reset_holding = false;   // button held > 1 s (white blink)
+  bool ota = false;             // firmware update in progress
+  bool ap = false;              // hotspot / captive portal active
+  bool wifi = false;            // connected to the WiFi network
+  bool starting = false;
+  bool fault = false;           // no temperature from any source
+  bool autotune = false;
+  bool enabled = false;
+  bool relay = false;
+  bool pid = false;             // PID (green) or hysteresis (light blue)
+  bool fallback = false;        // MQTT selected but running on SHT3x
+  bool mqtt_problem = false;    // broker configured but not connected
+  bool alarm = false;           // overheat protection or boiler fault (mono LED)
+};
+
+inline RGB scale(RGB c, float k) {
+  return RGB{(uint8_t) (c.r * k), (uint8_t) (c.g * k), (uint8_t) (c.b * k)};
+}
+
+inline RGB led_color(uint32_t now, const LedInputs &in) {
+  const RGB OFF{0, 0, 0}, WHITE{255, 255, 255}, RED{255, 0, 0}, GREEN{0, 255, 0}, SKY{0, 150, 255},
+      BLUE{0, 0, 255}, PURPLE{150, 0, 255}, ORANGE{255, 70, 0}, YELLOW{255, 190, 0};
+  const bool blink_fast = (now / 125) % 2 == 0;  // 4 Hz
+  const bool blink_slow = (now / 500) % 2 == 0;  // 1 Hz
+  if (in.factory_reset) return WHITE;
+  if (in.reset_holding) return blink_fast ? WHITE : OFF;
+  if (in.ota) return blink_fast ? BLUE : WHITE;
+  if (in.ap) return (in.fault && !blink_slow) ? PURPLE : RED;      // WiFi setup hotspot
+  if (in.fault) return PURPLE;                                      // no data from any sensor
+  if (!in.wifi) return blink_slow ? BLUE : OFF;                     // connecting / WiFi lost
+  if (in.starting) return blink_slow ? (in.pid ? GREEN : SKY) : OFF;
+  if (in.autotune) return blink_slow ? GREEN : YELLOW;
+  if (!in.enabled) return scale(WHITE, 0.30f);                      // standby
+  // warning flashes inside a 3 s frame
+  const uint32_t ph = now % 3000;
+  if (in.fallback && ph < 250) return ORANGE;
+  if (in.mqtt_problem && ph >= 450 && ph < 700) return YELLOW;
+  const RGB base = in.pid ? GREEN : SKY;
+  return in.relay ? base : scale(base, 0.45f);
+}
+
+// Single-colour LED (Shelly): the same information as blink patterns.
+//   steady ON            heating / cooling active         OFF   idle or thermostat off
+//   4 Hz                 firmware update                  8 Hz  reset button held
+//   2 Hz                 no temperature, overheat or boiler fault
+//   1 Hz                 WiFi setup hotspot               short flash every 2 s: no WiFi
+//   2 / 3 short pulses   every 3 s: MQTT problem or remote sensor fallback / auto-tune
+//                        (dark pulses while the LED is ON)
+inline bool led_mono(uint32_t now, const LedInputs &in) {
+  if (in.factory_reset) return true;
+  if (in.reset_holding) return (now / 63) % 2 == 0;
+  if (in.ota) return (now / 125) % 2 == 0;
+  if (in.fault || in.alarm) return (now / 250) % 2 == 0;
+  if (in.ap) return (now / 500) % 2 == 0;
+  if (!in.wifi) return now % 2000 < 100;
+  if (in.starting) return false;
+  const bool base = in.enabled && in.relay;
+  const int pulses = in.autotune ? 3 : ((in.mqtt_problem || in.fallback) ? 2 : 0);
+  const uint32_t ph = now % 3000;
+  if (pulses > 0 && ph < (uint32_t) pulses * 300 && ph % 300 < 120) return !base;
+  return base;
+}
+
+// ------------------------------------------------------------- OpenTherm ----
+// Link state shown to the user: `used` = the active profile drives the boiler
+// over OpenTherm; `last_rx` = millis() of the last boiler response (0 = none).
+enum OtLink : uint8_t { OT_UNUSED = 0, OT_CONNECTED_UNUSED, OT_WAITING, OT_NO_RESPONSE, OT_FAULT, OT_OK };
+inline OtLink ot_link(bool used, uint32_t now, uint32_t last_rx, bool fault, uint32_t timeout_ms = 30000) {
+  const bool comm = last_rx != 0 && (uint32_t) (now - last_rx) < timeout_ms;
+  if (!used) return comm ? OT_CONNECTED_UNUSED : OT_UNUSED;
+  if (!comm) return (last_rx == 0 && now < 60000) ? OT_WAITING : OT_NO_RESPONSE;
+  return fault ? OT_FAULT : OT_OK;
+}
+// The boiler answered before but has been silent for timeout_ms: its last
+// readings are no longer true and are cleared (unknown) until it answers again.
+inline bool ot_silent(uint32_t now, uint32_t last_rx, uint32_t timeout_ms = 30000) {
+  return last_rx != 0 && (uint32_t) (now - last_rx) >= timeout_ms;
+}
+inline const char *ot_link_key(OtLink l) {
+  switch (l) {
+    case OT_CONNECTED_UNUSED: return "connected_unused";
+    case OT_WAITING: return "waiting";
+    case OT_NO_RESPONSE: return "no_response";
+    case OT_FAULT: return "fault";
+    case OT_OK: return "ok";
+    default: return "unused";
+  }
+}
+inline const char *ot_link_text(OtLink l, bool flame) {
+  switch (l) {
+    case OT_CONNECTED_UNUSED: return "Boiler connected, not used by the control profile";
+    case OT_WAITING: return "Waiting for the boiler";
+    case OT_NO_RESPONSE: return "No response from the boiler";
+    case OT_FAULT: return "Boiler fault";
+    case OT_OK: return flame ? "Connected, flame on" : "Connected, flame off";
+    default: return "Not used";
+  }
+}
+
+// ------------------------------------------------------------- Schedule ----
+// Weekly program: 7 days (0 = Monday) x 24 hourly setpoints, kept in tenths
+// of degC.  Each day travels as text: 24 values separated by commas, e.g.
+// "17.0,17.0,...,20.5" (also accepted: ';' or spaces as separators).
+inline const char *day_key(int d) {
+  static const char *const k[] = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"};
+  return (d >= 0 && d < 7) ? k[d] : "monday";
+}
+inline const char *day_short(int d) {
+  static const char *const k[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+  return (d >= 0 && d < 7) ? k[d] : "Mon";
+}
+// "monday" / "mon" / "1" (1 = Monday ... 7 = Sunday) -> 0..6, -1 if unknown
+inline int day_index(const std::string &k) {
+  for (int d = 0; d < 7; d++) {
+    if (k == day_key(d)) return d;
+    if (k.size() == 3 && std::string(day_key(d)).compare(0, 3, k) == 0) return d;
+  }
+  if (k.size() == 1 && k[0] >= '1' && k[0] <= '7') return k[0] - '1';
+  return -1;
+}
+
+struct Schedule {
+  int16_t t[7][24];
+  Schedule() { defaults(); }
+  // weekdays: 17.0 at night, 20.0 from 06 to 23; weekend: 20.0 from 07 to 23
+  void defaults() {
+    for (int d = 0; d < 7; d++)
+      for (int h = 0; h < 24; h++) t[d][h] = (h >= (d < 5 ? 6 : 7) && h < 23) ? 200 : 170;
+  }
+  float at(int day, int hour) const { return t[day][hour] / 10.0f; }
+  static bool parse_day(const std::string &in, int16_t out[24], float lo, float hi) {
+    int16_t v[24];
+    int n = 0;
+    size_t i = 0;
+    while (i < in.size()) {
+      while (i < in.size() && (in[i] == ',' || in[i] == ';' || in[i] == ' ' || in[i] == '\t')) i++;
+      if (i >= in.size()) break;
+      const char *start = in.c_str() + i;
+      char *end = nullptr;
+      const float f = std::strtof(start, &end);
+      if (end == start || n >= 24 || std::isnan(f)) return false;
+      v[n++] = (int16_t) std::lround(clampv(f, lo, hi) * 10.0f);
+      i += (size_t) (end - start);
+      if (i < in.size() && !(in[i] == ',' || in[i] == ';' || in[i] == ' ' || in[i] == '\t')) return false;
+    }
+    if (n != 24) return false;
+    std::memcpy(out, v, sizeof(v));
+    return true;
+  }
+  static std::string format_day(const int16_t v[24]) {
+    std::string o;
+    char b[12];
+    for (int h = 0; h < 24; h++) {
+      std::snprintf(b, sizeof(b), "%s%.1f", h ? "," : "", v[h] / 10.0);
+      o += b;
+    }
+    return o;
+  }
+  bool set_day(int day, const std::string &s, float lo, float hi) {
+    if (day < 0 || day > 6) return false;
+    return parse_day(s, t[day], lo, hi);
+  }
+  std::string day_string(int day) const { return format_day(t[(day >= 0 && day < 7) ? day : 0]); }
+};
+
+// Chrono: decides when the weekly program writes the setpoint.  The program
+// value is applied when it changes (new value at an hour boundary, or the
+// current hour edited) and when the schedule is (re)started; in between, a
+// manual change of the setpoint is an override that lasts until the next
+// change of the program value.
+struct ChronoInput {
+  bool enabled = false;      // setpoint mode = Schedule
+  bool clock_valid = false;  // local time known
+  bool paused = false;       // e.g. PID auto-tune running
+  int day = 0, hour = 0;     // local time (0 = Monday)
+  float setpoint = NAN;      // current setpoint
+  float max_setpoint = NAN;  // "Setpoint maximum": program values above it are capped (NAN = no cap)
+};
+class Chrono {
+ public:
+  float scheduled = NAN;  // program value of the current hour (NAN = not following)
+  bool override_active = false;
+  std::string status = "Manual";
+
+  // true -> set the setpoint to `out` now
+  bool update(const ChronoInput &in, const Schedule &s, float &out) {
+    if (!in.enabled) {
+      force_ = true;
+      scheduled = NAN;
+      override_active = false;
+      status = "Manual";
+      return false;
+    }
+    if (!in.clock_valid) {
+      force_ = true;
+      scheduled = NAN;
+      override_active = false;
+      status = "Clock not synchronized: setpoint kept";
+      return false;
+    }
+    const int16_t v = s.t[in.day][in.hour];
+    scheduled = v / 10.0f;
+    if (!std::isnan(in.max_setpoint) && scheduled > in.max_setpoint) scheduled = in.max_setpoint;
+    if (in.paused) {
+      force_ = true;  // re-apply the program when the pause ends
+      override_active = false;
+      status = "Paused during the PID auto-tune";
+      return false;
+    }
+    const bool apply = force_ || v != last_value_;
+    force_ = false;
+    last_value_ = v;
+    bool changed = false;
+    if (apply && (std::isnan(in.setpoint) || std::fabs(in.setpoint - scheduled) > 0.001f)) {
+      out = scheduled;
+      changed = true;
+    }
+    const float sp = changed ? scheduled : in.setpoint;
+    override_active = !std::isnan(sp) && std::fabs(sp - scheduled) > 0.049f;
+    // next change of the program value
+    char until[24] = "";
+    const int slot = in.day * 24 + in.hour;
+    for (int k = 1; k < 7 * 24; k++) {
+      const int n = (slot + k) % (7 * 24);
+      if (s.t[n / 24][n % 24] != v) {
+        std::snprintf(until, sizeof(until), " until %s %02d:00", day_short(n / 24), n % 24);
+        break;
+      }
+    }
+    char b[112];
+    if (override_active)
+      std::snprintf(b, sizeof(b), "Override %.1f \u00b0C%s (program %.1f \u00b0C)", sp, until[0] ? until : "", scheduled);
+    else
+      std::snprintf(b, sizeof(b), "Program %.1f \u00b0C%s", scheduled, until[0] ? until : " (all week)");
+    status = b;
+    return changed;
+  }
+  void reapply() { force_ = true; }
+
+ protected:
+  bool force_ = true;
+  int16_t last_value_ = INT16_MIN;
+};
+
+// ------------------------------------------------------- control profiles --
+// A profile keeps the control parameters and the output used, so that one
+// thermostat can drive e.g. a heat pump (through MQTT) or a boiler (relay)
+// with settings suited to each.  The entities always show the ACTIVE profile;
+// every profile is stored as one line of text (format_profile).
+enum OutputRoute : uint8_t { OUT_RELAY = 0, OUT_MQTT = 1, OUT_BOTH = 2, OUT_OPENTHERM = 3 };
+inline bool route_relay(int o) { return o == OUT_RELAY || o == OUT_BOTH; }
+inline bool route_mqtt(int o) { return o == OUT_MQTT || o == OUT_BOTH; }
+inline bool route_opentherm(int o) { return o == OUT_OPENTHERM; }
+inline const char *output_key(int o) {
+  return o == OUT_RELAY ? "relay" : (o == OUT_MQTT ? "mqtt" : (o == OUT_OPENTHERM ? "opentherm" : "both"));
+}
+
+enum ProfileId : uint8_t { PROFILE_HEAT_PUMP = 0, PROFILE_BOILER = 1, PROFILE_CUSTOM = 2, PROFILE_COUNT = 3 };
+inline const char *profile_key(int p) {
+  return p == PROFILE_HEAT_PUMP ? "heat_pump" : (p == PROFILE_BOILER ? "boiler" : "custom");
+}
+
+struct ControlProfile {
+  int algorithm = ALGO_HYSTERESIS;
+  int output = OUT_BOTH;
+  float hysteresis = 0.5f;
+  float kp = 0.5f, ki = 0.0005f, kd = 0.0f;
+  float cycle_min = 10.0f;               // PID cycle time
+  float min_on_s = 60.0f, min_off_s = 60.0f;
+  int tune_rule = RULE_TYREUS_LUYBEN;
+  float tune_band = 0.2f;
+  float tune_rise_h = 4.0f, tune_fall_h = 4.0f;
+  int tune_cycles = 3;
+  // keep every value inside the range of its entity
+  void clamp() {
+    algorithm = clampv(algorithm, 0, 1);
+    output = clampv(output, 0, 3);
+    hysteresis = clampv(hysteresis, 0.1f, 5.0f);
+    kp = clampv(kp, 0.0f, 100.0f);
+    ki = clampv(ki, 0.0f, 1.0f);
+    kd = clampv(kd, 0.0f, 10000.0f);
+    cycle_min = clampv(cycle_min, 1.0f, 60.0f);
+    min_on_s = clampv(min_on_s, 0.0f, 1800.0f);
+    min_off_s = clampv(min_off_s, 0.0f, 1800.0f);
+    tune_rule = clampv(tune_rule, 0, 2);
+    tune_band = clampv(tune_band, 0.05f, 2.0f);
+    tune_rise_h = clampv(tune_rise_h, 1.0f, 24.0f);
+    tune_fall_h = clampv(tune_fall_h, 1.0f, 24.0f);
+    tune_cycles = clampv(tune_cycles, 1, 5);
+  }
+};
+
+// Factory values.  Custom = the historical defaults (relay + MQTT), so that an
+// update from an older firmware keeps working exactly as before.
+inline ControlProfile default_profile(int p) {
+  ControlProfile c;
+  if (p == PROFILE_HEAT_PUMP) {
+    // on/off compressor behind a water circuit: few long cycles
+    c.output = OUT_MQTT;
+    c.hysteresis = 0.3f;
+    c.cycle_min = 30.0f;
+    c.min_on_s = 900.0f;
+    c.min_off_s = 900.0f;
+    c.tune_rise_h = 8.0f;
+    c.tune_fall_h = 8.0f;
+    c.tune_cycles = 2;
+  } else if (p == PROFILE_BOILER) {
+    c.output = OUT_RELAY;
+  }
+  return c;
+}
+
+// "1,algo,output,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles"
+inline std::string format_profile(const ControlProfile &c) {
+  char b[200];
+  std::snprintf(b, sizeof(b), "1,%d,%d,%.1f,%.4f,%.6f,%.2f,%.0f,%.0f,%.0f,%d,%.2f,%.0f,%.0f,%d", c.algorithm, c.output,
+                c.hysteresis, c.kp, c.ki, c.kd, c.cycle_min, c.min_on_s, c.min_off_s, c.tune_rule, c.tune_band,
+                c.tune_rise_h, c.tune_fall_h, c.tune_cycles);
+  return b;
+}
+inline bool parse_profile(const std::string &in, ControlProfile &out) {
+  float v[15];
+  int n = 0;
+  const char *p = in.c_str();
+  while (*p && n < 15) {
+    char *end = nullptr;
+    const float f = std::strtof(p, &end);
+    if (end == p || std::isnan(f) || std::isinf(f)) return false;
+    v[n++] = f;
+    p = end;
+    while (*p == ' ') p++;
+    if (*p == ',') p++;
+    else if (*p) return false;
+  }
+  if (n != 15 || *p || (int) v[0] != 1) return false;
+  ControlProfile c;
+  c.algorithm = (int) std::lround(v[1]);
+  c.output = (int) std::lround(v[2]);
+  c.hysteresis = v[3];
+  c.kp = v[4];
+  c.ki = v[5];
+  c.kd = v[6];
+  c.cycle_min = v[7];
+  c.min_on_s = v[8];
+  c.min_off_s = v[9];
+  c.tune_rule = (int) std::lround(v[10]);
+  c.tune_band = v[11];
+  c.tune_rise_h = v[12];
+  c.tune_fall_h = v[13];
+  c.tune_cycles = (int) std::lround(v[14]);
+  c.clamp();
+  out = c;
+  return true;
+}
+
+// The three profiles.  `loaded` is the profile currently shown by the
+// entities; -1 until the boot code has adopted the restored entity values.
+class ProfileBank {
+ public:
+  ControlProfile p[PROFILE_COUNT];
+  int loaded = -1;
+  ProfileBank() {
+    for (int i = 0; i < PROFILE_COUNT; i++) p[i] = default_profile(i);
+  }
+  bool ready() const { return loaded >= 0; }
+  // boot: stored text of profile i (invalid / empty text = factory values)
+  void restore(int i, const std::string &text) {
+    if (i < 0 || i >= PROFILE_COUNT) return;
+    ControlProfile c;
+    p[i] = parse_profile(text, c) ? c : default_profile(i);
+  }
+  // boot: the entities hold the active profile (they are restored by ESPHome)
+  void adopt(int active, const ControlProfile &cur) {
+    loaded = clampv(active, 0, PROFILE_COUNT - 1);
+    p[loaded] = cur;
+    p[loaded].clamp();
+  }
+  // entities changed: store them in the active profile; true if something changed
+  bool update(const ControlProfile &cur) {
+    if (!ready()) return false;
+    ControlProfile c = cur;
+    c.clamp();
+    if (format_profile(c) == format_profile(p[loaded])) return false;
+    p[loaded] = c;
+    return true;
+  }
+  // switch to profile `idx`: the current values stay in the old profile; returns
+  // the values to load into the entities
+  ControlProfile select(int idx, const ControlProfile &cur) {
+    idx = clampv(idx, 0, PROFILE_COUNT - 1);
+    if (ready()) {
+      p[loaded] = cur;
+      p[loaded].clamp();
+    }
+    loaded = idx;
+    return p[idx];
+  }
+};
+
+// ------------------------------------------------------------ singletons --
+inline Controller &controller() {
+  static Controller c;
+  return c;
+}
+inline Sources &sources() {
+  static Sources s;
+  return s;
+}
+inline SourceResult &last_source() {
+  static SourceResult r;
+  return r;
+}
+inline Settings &last_settings() {
+  static Settings s;
+  return s;
+}
+inline Schedule &schedule() {
+  static Schedule s;
+  return s;
+}
+inline Chrono &chrono() {
+  static Chrono c;
+  return c;
+}
+inline ProfileBank &profiles() {
+  static ProfileBank b;
+  return b;
+}
+
+}  // namespace tstat

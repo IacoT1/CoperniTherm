@@ -1,0 +1,10 @@
+# your keys: copy secrets.yaml.example to secrets.yaml (never commit it)
+secrets.yaml
+# ESPHome build folders
+.esphome/
+.pioenvs/
+.piolibdeps/
+# test output
+tests/shots/
+__pycache__/
+*.o

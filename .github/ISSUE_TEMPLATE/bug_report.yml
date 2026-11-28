@@ -1,0 +1,33 @@
+name: Problem report
+description: Something does not work as described in the README
+body:
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - "ESP32-S3 (smart-thermostat.yaml)"
+        - "M5Stack AtomS3 Lite (thermostat-m5.yaml)"
+        - "Shelly 1 Gen3 (thermostat-shelly1g3.yaml)"
+        - "OpenTherm boiler simulator"
+        - "Other"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version and ESPHome version
+      placeholder: "1.9.0, ESPHome 2026.11.1"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or compiler output
+      render: text

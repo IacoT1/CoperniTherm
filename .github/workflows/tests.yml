@@ -1,0 +1,70 @@
+# Runs the tests of the project on every push and pull request:
+#  - host tests: control logic (thermal simulation), MQTT bridge, Ecowitt HTTP
+#    receiver, MQTT server on real sockets, OpenTherm boiler simulator, YAML
+#    lambdas type-checked against ESPHome interfaces
+#  - web UI in headless Chromium against a mock of the ESPHome web server
+#  - a real ESPHome build of every firmware
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - run: sh tests/run_tests.sh
+
+  web-ui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: sh tests/run_ui_tests.sh
+
+  esphome:
+    name: ESPHome build (${{ matrix.config }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - smart-thermostat.yaml
+          - thermostat-m5.yaml
+          - thermostat-shelly1g3.yaml
+          - opentherm-boiler-sim.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install esphome==2026.11.1
+      - name: Random keys for this build only
+        run: |
+          python - <<'PY'
+          import base64, os
+          with open("secrets.yaml", "w") as f:
+              for k in ("api_encryption_key", "api_encryption_key_m5", "api_encryption_key_shelly"):
+                  f.write(f'{k}: "{base64.b64encode(os.urandom(32)).decode()}"\n')
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+            .esphome
+          key: esphome-2026.11.1-${{ matrix.config }}
+      - run: esphome compile ${{ matrix.config }}
