@@ -11,12 +11,14 @@ FRIENDLY = {
     "Smart Thermostat": "Termostato Smart",
     "Thermostat M5": "Termostato M5",
     "Thermostat Shelly1G3": "Termostato Shelly1G3",
+    "Thermostat Shelly1G4": "Termostato Shelly1G4",
 }
 
 COMMENTS = {
     "Smart thermostat - ENV III / MQTT sensor, hysteresis / PID": "Termostato smart - sensore ENV III / MQTT, isteresi / PID",
     "Thermostat M5 (AtomS3 Lite) - ENV III / MQTT sensor, hysteresis / PID": "Termostato M5 (AtomS3 Lite) - sensore ENV III / MQTT, isteresi / PID",
     "Thermostat Shelly 1 Gen3 - MQTT / Ecowitt sensor, hysteresis / PID": "Termostato Shelly 1 Gen3 - sensore MQTT / Ecowitt, isteresi / PID",
+    "Thermostat Shelly 1 Gen4 - MQTT / Ecowitt sensor, hysteresis / PID": "Termostato Shelly 1 Gen4 - sensore MQTT / Ecowitt, isteresi / PID",
 }
 
 # ---------------------------------------------------------------- entities --

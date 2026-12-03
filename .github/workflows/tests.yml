@@ -45,13 +45,15 @@ jobs:
           - smart-thermostat.yaml
           - thermostat-m5.yaml
           - thermostat-shelly1g3.yaml
+          - thermostat-shelly1g4.yaml
           - opentherm-boiler-sim.yaml
+          - tools/shelly1g4-probe.yaml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install esphome==2026.11.1
+      - run: pip install esphome==2026.11.2
       - name: Random keys for this build only
         run: |
           python - <<'PY'
@@ -66,5 +68,5 @@ jobs:
             ~/.platformio
             ~/.cache/pip
             .esphome
-          key: esphome-2026.11.1-${{ matrix.config }}
+          key: esphome-2026.11.2-${{ matrix.config }}
       - run: esphome compile ${{ matrix.config }}

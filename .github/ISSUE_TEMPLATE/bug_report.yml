@@ -9,6 +9,7 @@ body:
         - "ESP32-S3 (smart-thermostat.yaml)"
         - "M5Stack AtomS3 Lite (thermostat-m5.yaml)"
         - "Shelly 1 Gen3 (thermostat-shelly1g3.yaml)"
+        - "Shelly 1 Gen4 (thermostat-shelly1g4.yaml)"
         - "OpenTherm boiler simulator"
         - "Other"
     validations:
@@ -17,7 +18,7 @@ body:
     id: version
     attributes:
       label: Firmware version and ESPHome version
-      placeholder: "1.9.0, ESPHome 2026.11.1"
+      placeholder: "1.11.0, ESPHome 2026.11.2"
     validations:
       required: true
   - type: textarea

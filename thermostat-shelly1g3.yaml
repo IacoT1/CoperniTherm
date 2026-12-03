@@ -7,7 +7,7 @@
 #  is NOT isolated from 230 V, so the ENV III must never be connected to it),
 #  temperature from MQTT (JSON) or directly from an Ecowitt gateway, SW input
 #  usable as on/off switch or push button, overheat protection on the NTC,
-#  no status LED.
+#  status LED with blink patterns.
 #  ---------------------------------------------------------------------------
 #  !! SAFETY: flash ONLY through the 1.27 mm serial header with the device
 #  !! DISCONNECTED from the mains (3.3 V from the USB-UART adapter). Never
@@ -58,7 +58,7 @@ esphome:
   comment: "Thermostat Shelly 1 Gen3 - MQTT / Ecowitt sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-shelly1g3"
-    version: "1.10.1"
+    version: "1.11.0"
   on_boot:
     - priority: 600
       then:

@@ -20,7 +20,7 @@ import i18n_it as T  # noqa: E402
 
 SRC = os.path.dirname(HERE)
 DST = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(SRC), "thermostat-esphome-ita")
-YAMLS = ["smart-thermostat.yaml", "thermostat-m5.yaml", "thermostat-shelly1g3.yaml"]
+YAMLS = ["smart-thermostat.yaml", "thermostat-m5.yaml", "thermostat-shelly1g3.yaml", "thermostat-shelly1g4.yaml"]
 HEADERS = ["tstat_core.h", "tstat_mqtt.h", "tstat_http.h", "tstat_clock.h", "tstat_broker.h"]
 DOMAINS = "sensor|binary_sensor|text_sensor|switch|number|select|text|button"
 
@@ -251,6 +251,7 @@ s = fragments(s, [
     ("[English](README.md) · **Italiano**\n\n", ""),
     ("├── tools/make_ita.py            genera la versione italiana (testi in tools/i18n_it.py)\n"
      "├── tools/set_github.py          inserisce account e nome del repository GitHub nei link\n"
+     "├── tools/shelly1g4-probe.yaml   firmware di prova usato per mappare i pin della Shelly 1 Gen4\n"
      "├── .github/                     test automatici (GitHub Actions) e moduli per le segnalazioni\n", ""),
     (" I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, "
      "che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.", ""),

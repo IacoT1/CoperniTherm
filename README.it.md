@@ -1,14 +1,15 @@
 # CoperniTherm – termostato smart per ESPHome
 
-Firmware ESPHome per un termostato smart, in tre versioni che condividono WebUI e logica:
+Firmware ESPHome per un termostato smart, in quattro versioni che condividono WebUI e logica:
 
 | Progetto | File | Scheda |
 |---|---|---|
 | **Smart Thermostat** | `smart-thermostat.yaml` | ESP32-S3FH4R2 (es. Waveshare ESP32-S3-Zero), 4 MB flash / 2 MB PSRAM, LED WS2812 |
 | **Thermostat-M5** | `thermostat-m5.yaml` | M5Stack AtomS3 Lite C124 (ESP32-S3FN8), 8 MB flash, senza PSRAM, LED WS2812 |
 | **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), relè a contatto pulito, ingresso SW, NTC interno, LED rosso |
+| **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), relè a contatto pulito, ingresso SW, LED |
 
-Le versioni ESP32-S3 e M5 usano come sensore locale il modulo **M5Stack ENV III (U001-C)**: SHT30 (0x44, temperatura e umidità) e QMP6988 (0x70, pressione atmosferica) su I²C. La versione Shelly **non ha sensore locale** (vedi [Versione Shelly 1 Gen3](#versione-shelly-1-gen3)). Tutte possono leggere i dati da MQTT, in JSON oppure direttamente da un gateway **Ecowitt**.
+Le versioni ESP32-S3 e M5 usano come sensore locale il modulo **M5Stack ENV III (U001-C)**: SHT30 (0x44, temperatura e umidità) e QMP6988 (0x70, pressione atmosferica) su I²C. Le versioni Shelly **non hanno sensore locale** (vedi [Versione Shelly 1 Gen3](#versione-shelly-1-gen3)). Per la Shelly c'è anche una [scheda adattatore OpenTherm](hardware/opentherm-adapter-shelly1/) progettata per questo progetto. Tutte possono leggere i dati da MQTT, in JSON oppure direttamente da un gateway **Ecowitt**.
 
 [English](README.md) · **Italiano**
 
@@ -25,7 +26,7 @@ Questo progetto è anche un esperimento: firmware, interfaccia web, test e docum
 In pratica:
 - ogni affermazione di questo documento deve poter essere controllata: la sezione [Verifica effettuata](#verifica-effettuata) distingue ciò che è stato provato sull'hardware reale da ciò che è stato provato solo in simulazione;
 - i test della cartella `tests/` sono il metodo di lavoro: simulazione termica del controllo, interfaccia web in un browser contro un server che imita ESPHome, server MQTT su socket reali, linea OpenTherm. Si rieseguono a ogni modifica con GitHub Actions, insieme alla compilazione di tutti i firmware con ESPHome;
-- l'hardware reale ha trovato ciò che la simulazione non poteva trovare: la piedinatura dell'header della Shelly 1 Gen3 è stata misurata con firmware di prova scritti apposta, e il filtro dell'ingresso SW è stato corretto dopo una prova sul dispositivo;
+- l'hardware reale ha trovato ciò che la simulazione non poteva trovare: la piedinatura dell'header della Shelly 1 Gen3 e della Gen4 è stata misurata con firmware di prova scritti apposta, e il filtro dell'ingresso SW è stato corretto dopo una prova sul dispositivo;
 - dal confronto con l'installatore sono nati il server MQTT integrato (molte case non hanno un broker), il relè invertito (valvole di zona normalmente aperte) e l'uscita OpenTherm.
 
 L'uscita OpenTherm non è ancora stata provata con una caldaia reale: le segnalazioni sono benvenute, vedi [Contribuire](#contribuire).
@@ -51,7 +52,7 @@ Il proprietario del progetto considera l'intelligenza artificiale una *rivoluzio
 - **OpenTherm** per le caldaie modulanti: con un adattatore OpenTherm il PID calcola la **temperatura di mandata** e la invia alla caldaia, invece di accenderla e spegnerla; la WebUI mostra mandata, ritorno, modulazione, fiamma e guasti letti dalla caldaia. Per il funzionamento ON/OFF resta il relè. Vedi [OpenTherm](#opentherm-caldaie-modulanti).
 - **Profili di regolazione** *Heat pump*, *Boiler* e *Custom*: ognuno ha i suoi parametri di regolazione e la sua **uscita** (relè, MQTT, entrambi oppure OpenTherm), vedi [Profili di regolazione](#profili-di-regolazione).
 - **Riscaldamento o raffreddamento** selezionabile.
-- **Fail-safe**: con qualsiasi guasto dei sensori di temperatura il relè viene forzato OFF (la pressione è solo informativa). Sulla Shelly anche in caso di surriscaldamento interno (NTC).
+- **Fail-safe**: con qualsiasi guasto dei sensori di temperatura il relè viene forzato OFF (la pressione è solo informativa). Sulla Shelly anche in caso di surriscaldamento interno (NTC sulla Gen3, temperatura del chip sulla Gen4).
 - **MQTT su topic custom** con broker, porta, credenziali, TLS e prefisso configurabili **a runtime** dalla WebUI.
 - **Server MQTT integrato** per le case senza broker: acceso su **un** termostato, accetta il gateway Ecowitt e gli altri termostati (fino a 16 client), così un impianto multizona funziona senza Raspberry; vedi [Server MQTT integrato](#server-mqtt-integrato-multizona).
 - **Relè invertito** (*Relay inverted*): il contatto si apre invece di chiudersi sulla richiesta, per le valvole di zona normalmente aperte; vedi [Relè invertito](#relè-invertito).
@@ -65,6 +66,7 @@ Il proprietario del progetto considera l'intelligenza artificiale una *rivoluzio
 ├── smart-thermostat.yaml        progetto ESP32-S3
 ├── thermostat-m5.yaml           progetto M5Stack AtomS3 Lite
 ├── thermostat-shelly1g3.yaml    progetto Shelly 1 Gen3 (solo MQTT / Ecowitt)
+├── thermostat-shelly1g4.yaml    progetto Shelly 1 Gen4 (solo MQTT / Ecowitt)
 ├── opentherm-boiler-sim.yaml    simulatore di caldaia OpenTherm (banco di prova, M5Stack AtomS3 Lite)
 ├── secrets.yaml.example         modello di secrets.yaml (chiavi API, una per progetto)
 ├── components/tstat/            componente locale dei termostati (caricato da external_components)
@@ -77,29 +79,31 @@ Il proprietario del progetto considera l'intelligenza artificiale una *rivoluzio
 │   └── tstat_mqtt_ca.h          CA personalizzata per "TLS (custom CA)"
 ├── components/otsim/            simulatore di caldaia: protocollo OpenTherm lato caldaia e modello termico
 ├── www/app.js, www/app.css      WebUI condivisa (incorporata nel firmware come /0.js e /0.css)
+├── hardware/opentherm-adapter-shelly1/  scheda adattatore OpenTherm per Shelly 1 Gen3 / Gen4 (KiCad, Gerber, file per JLCPCB)
 ├── docs/img/                    immagini di questo documento
 ├── tests/                       simulazioni e test usati per la verifica (non servono per compilare)
 ├── tools/make_ita.py            genera la versione italiana (testi in tools/i18n_it.py)
 ├── tools/set_github.py          inserisce account e nome del repository GitHub nei link
+├── tools/shelly1g4-probe.yaml   firmware di prova usato per mappare i pin della Shelly 1 Gen4
 ├── .github/                     test automatici (GitHub Actions) e moduli per le segnalazioni
 └── LICENSE                      licenza MIT
 ```
 
-I tre YAML differiscono solo per l'hardware (la Shelly in più ha ingresso SW e NTC, un LED rosso al posto di quello RGB, e non ha ENV III): una modifica a `components/` o `www/` vale per tutti (ricompilare i firmware). La WebUI mostra solo i campi delle entità presenti sul dispositivo. La **versione italiana** si genera da questa con `python3 tools/make_ita.py` (crea `../thermostat-esphome-ita`): lo script traduce interfaccia, nomi delle entità, opzioni e testi di stato e segnala ogni testo inglese che non trova più, così le due versioni restano allineate.
+I quattro YAML dei termostati differiscono solo per l'hardware (le Shelly in più hanno l'ingresso SW, un solo LED al posto di quello RGB, nessun ENV III, e una protezione termica sull'NTC della Gen3 o sulla temperatura del chip della Gen4): una modifica a `components/` o `www/` vale per tutti (ricompilare i firmware). La WebUI mostra solo i campi delle entità presenti sul dispositivo. La **versione italiana** si genera da questa con `python3 tools/make_ita.py` (crea `../thermostat-esphome-ita`): lo script traduce interfaccia, nomi delle entità, opzioni e testi di stato e segnala ogni testo inglese che non trova più, così le due versioni restano allineate.
 
 ## Collegamenti (modificabili in `substitutions`)
 
-| Funzione | Smart Thermostat (ESP32-S3) | Thermostat-M5 (AtomS3 Lite) | Thermostat-Shelly1G3 | Note |
-|---|---|---|---|---|
-| ENV III SDA | GPIO1 | GPIO2 (Grove) | — | SHT30 0x44, QMP6988 0x70 |
-| ENV III SCL | GPIO2 | GPIO1 (Grove) | — | |
-| Relè | GPIO5 | GPIO39 | GPIO5 | `relay_inverted: "true"` per moduli attivi bassi |
-| Pulsante reset | GPIO4 | GPIO5 | GPIO4 (tasto della Shelly) | pulsante verso GND, pull-up interno |
-| LED di stato | GPIO21 (WS2812) | GPIO35 (WS2812) | GPIO19 (rosso, acceso a livello basso) | già presente sulla scheda |
-| Ingresso SW | — | — | GPIO10 | morsetto SW |
-| NTC interno | — | — | GPIO3 (ADC) | temperatura della scheda |
-| OpenTherm, ingresso (← OUT dell'adattatore) | GPIO7 | GPIO7 (header G7) | GPIO20 (header pin 3, U0RXD) | pull-up interno |
-| OpenTherm, uscita (→ IN dell'adattatore) | GPIO6 | GPIO8 (header G8) | GPIO6 (header pin 1, ESP_DBG_UART) | |
+| Funzione | Smart Thermostat (ESP32-S3) | Thermostat-M5 (AtomS3 Lite) | Thermostat-Shelly1G3 | Thermostat-Shelly1G4 | Note |
+|---|---|---|---|---|---|
+| ENV III SDA | GPIO1 | GPIO2 (Grove) | — | — | SHT30 0x44, QMP6988 0x70 |
+| ENV III SCL | GPIO2 | GPIO1 (Grove) | — | — | |
+| Relè | GPIO5 | GPIO39 | GPIO5 | GPIO5 | `relay_inverted: "true"` per moduli attivi bassi |
+| Pulsante reset | GPIO4 | GPIO5 | GPIO4 (tasto della Shelly) | GPIO4 (tasto della Shelly) | pulsante verso GND, pull-up interno |
+| LED di stato | GPIO21 (WS2812) | GPIO35 (WS2812) | GPIO19 (rosso, acceso a livello basso) | GPIO15 (acceso a livello basso) | già presente sulla scheda |
+| Ingresso SW | — | — | GPIO10 | GPIO10 | morsetto SW |
+| NTC interno | — | — | GPIO3 (ADC) | — (temperatura del chip) | temperatura della scheda |
+| OpenTherm, ingresso (← OUT dell'adattatore) | GPIO7 | GPIO7 (header G7) | GPIO20 (header pin 3, U0RXD) | GPIO17 (header pin 3, U0RXD) | pull-up interno |
+| OpenTherm, uscita (→ IN dell'adattatore) | GPIO6 | GPIO8 (header G8) | GPIO6 (header pin 1, ESP_DBG_UART) | GPIO18 (header pin 1) | |
 
 Cavo Grove dell'ENV III: giallo = SCL, bianco = SDA, rosso = VCC, nero = GND. Sull'AtomS3 Lite basta il connettore Grove. Sulla scheda ESP32-S3 alimentare il modulo dal pin 3V3, così sulle linee I²C non arrivano mai 5 V.
 
@@ -108,13 +112,13 @@ Se rosso e verde del LED risultano invertiti, cambiare `status_led_channel_color
 ## Compilazione e primo flash
 
 1. Copiare l'intera cartella nella directory di configurazione di ESPHome (dashboard o CLI) e creare `secrets.yaml` copiando `secrets.yaml.example`, con una chiave nuova per ogni progetto (il comando per generarla è scritto nel file). `secrets.yaml` non va mai pubblicato: è escluso da `.gitignore`.
-2. Primo flash via USB: `esphome run smart-thermostat.yaml` oppure `esphome run thermostat-m5.yaml` (per la Shelly vedi [Versione Shelly 1 Gen3](#versione-shelly-1-gen3)). Sulla scheda ESP32-S3, se la porta non viene vista, tenere premuto BOOT mentre si collega il cavo; sull'AtomS3 Lite tenere premuto il tasto di reset laterale per circa 2 secondi (si accende un LED verde interno).
+2. Primo flash via USB: `esphome run smart-thermostat.yaml` oppure `esphome run thermostat-m5.yaml` (per la Shelly vedi [Versione Shelly 1 Gen3](#versione-shelly-1-gen3) e [Versione Shelly 1 Gen4](#versione-shelly-1-gen4)). Sulla scheda ESP32-S3, se la porta non viene vista, tenere premuto BOOT mentre si collega il cavo; sull'AtomS3 Lite tenere premuto il tasto di reset laterale per circa 2 secondi (si accende un LED verde interno).
 3. Aggiornamenti successivi: OTA dalla dashboard/CLI, cifrati con la stessa chiave dell'API del progetto (`ota: encryption:`). Senza quella chiave restano l'upload dalla WebUI (punto 4) e il flash via USB.
 4. Oppure dalla WebUI: *Settings → Firmware update*. Il file si ottiene dalla dashboard ESPHome con *Install → Manual download → OTA format* (`.ota.bin`, non l'immagine *factory*); da riga di comando, `esphome upload <file>.yaml --ota-platform web_server`. Durante l'aggiornamento il relè è OFF; le impostazioni restano; a fine aggiornamento la pagina si ricarica da sola quando il dispositivo risponde di nuovo.
-   La versione del firmware (ad esempio `1.10.1`) si legge in *Settings → System → Firmware*, seguita dalla versione di ESPHome usata per compilarlo, nell'entità *Firmware version* di Home Assistant e nella chiave `firmware` di `<prefix>/config`.
+   La versione del firmware (ad esempio `1.11.0`) si legge in *Settings → System → Firmware*, seguita dalla versione di ESPHome usata per compilarlo, nell'entità *Firmware version* di Home Assistant e nella chiave `firmware` di `<prefix>/config`.
    **Sicurezza**: l'upload via web non è coperto dalla cifratura dell'OTA nativo, quindi chiunque sulla LAN può caricare un firmware. Se la rete non è fidata, attivare `auth:` sotto `web_server:` (utente e password per tutta la WebUI) oppure eliminare `- platform: web_server` sotto `ota:`. Per lo stesso motivo in compilazione ESPHome può mostrare un avviso informativo.
 
-Il nome del dispositivo riceve il suffisso MAC (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), utile con più termostati. In Home Assistant ogni progetto chiede la propria chiave: `api_encryption_key` per Smart Thermostat, `api_encryption_key_m5` per Thermostat-M5, `api_encryption_key_shelly` per Thermostat-Shelly1G3 (se si usa un `secrets.yaml` proprio, aggiungere questa chiave).
+Il nome del dispositivo riceve il suffisso MAC (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), utile con più termostati. In Home Assistant ogni progetto chiede la propria chiave: `api_encryption_key` per Smart Thermostat, `api_encryption_key_m5` per Thermostat-M5, `api_encryption_key_shelly` per Thermostat-Shelly1G3 e Thermostat-Shelly1G4 (se si usa un `secrets.yaml` proprio, aggiungere questa chiave).
 
 ## Prima configurazione
 
@@ -190,7 +194,7 @@ Finché l'ora non è nota il setpoint resta quello impostato (*Clock not synchro
 
 ## Versione Shelly 1 Gen3
 
-**Parametri verificati**: la Shelly 1 Gen3 usa il modulo **ESP-Shelly-C38F, cioè un ESP32-C3** (core RISC-V singolo a 160 MHz, 8 MB di flash), non un ESP32-C6: il C6 è usato dalla Gen4, che ha una piedinatura diversa. Questa configurazione vale quindi solo per la Gen3. I pin indicati sono corretti: relè GPIO5, ingresso SW GPIO10, tasto GPIO4 (attivo basso). In più c'è l'NTC interno su GPIO3 (10 kΩ, B 3350), usato per la protezione termica. Il LED rosso è sul GPIO19, acceso a livello basso: mostra lo stato con i lampeggi descritti in [LED di stato (Shelly)](#led-di-stato-shelly).
+**Parametri verificati**: la Shelly 1 Gen3 usa il modulo **ESP-Shelly-C38F, cioè un ESP32-C3** (core RISC-V singolo a 160 MHz, 8 MB di flash), non un ESP32-C6: il C6 è usato dalla Gen4, che ha lo stesso header ma GPIO diversi e un file proprio, vedi [Versione Shelly 1 Gen4](#versione-shelly-1-gen4). Questa configurazione vale quindi solo per la Gen3. I pin indicati sono corretti: relè GPIO5, ingresso SW GPIO10, tasto GPIO4 (attivo basso). In più c'è l'NTC interno su GPIO3 (10 kΩ, B 3350), usato per la protezione termica. Il LED rosso è sul GPIO19, acceso a livello basso: mostra lo stato con i lampeggi descritti in [LED di stato (Shelly)](#led-di-stato-shelly).
 
 Header a 7 pin sul retro (verificato con firmware di prova, pilotando e leggendo ogni pin):
 
@@ -218,6 +222,27 @@ Differenze rispetto alle altre versioni:
 - **Protezione termica**: entità *Device temperature* (NTC interno) e *Overheat*. Sopra 75 °C il relè viene forzato OFF (stato *Overheat protection*, banner nella WebUI, evento MQTT `{"event":"overheat","state":"ON",...}`); torna normale sotto 65 °C. Le soglie si cambiano in `overheat_trip_c` / `overheat_reset_c`. La calibrazione dell'NTC è approssimativa (valori del database ESPHome).
 - **LED rosso** con lampeggi diversi per ogni stato, vedi [LED di stato (Shelly)](#led-di-stato-shelly); si può spegnere con *Status LED*.
 - Il relè della Shelly 1 Gen3 è a **contatto pulito** (morsetti O e I): adatto al contatto "termostato ambiente" di caldaie e pompe di calore. Rispettare la portata indicata sull'apparecchio.
+
+## Versione Shelly 1 Gen4
+
+La Shelly 1 Gen4 usa il modulo **ESP-Shelly-C68F, cioè un ESP32-C6** (core RISC-V singolo a 160 MHz, 8 MB di flash) e ha un file proprio, `thermostat-shelly1g4.yaml`. Vale tutto quanto scritto in [Versione Shelly 1 Gen3](#versione-shelly-1-gen3), tranne il chip, i pin e la protezione termica. I pin sono stati misurati sul dispositivo con un firmware di prova scritto apposta (`shelly1g4-probe.yaml`, nel repository GitHub: apre un proprio hotspot e accetta nuovi firmware dalla sua pagina web, quindi i fili sull'header servono solo per il primo flash): relè GPIO5, ingresso SW GPIO10, tasto GPIO4 (attivo basso), LED GPIO15 (acceso a livello basso). GPIO4, GPIO5 e GPIO15 sono pin di strapping del C6; il progetto Shelly li usa, quindi nel file gli avvisi di ESPHome su questi pin sono disattivati.
+
+Header a 7 pin sul retro, stessa disposizione fisica della Gen3 (verificato con il firmware di prova, leggendo ogni pin):
+
+| Pin | Funzione | GPIO |
+|---|---|---|
+| 1 | uscita OpenTherm (→ IN dell'adattatore) | GPIO18 |
+| 2 | U0TXD | GPIO16 |
+| 3 | U0RXD, ingresso OpenTherm (← OUT dell'adattatore) | GPIO17 |
+| 4 | alimentazione +3,3 V | — |
+| 5 | RESET | EN |
+| 6 | pin di boot | GPIO9 (a GND all'accensione = download mode) |
+| 7 | GND | massa |
+
+Differenze rispetto alla Gen3:
+- **Protezione termica** sul sensore di temperatura interno dell'ESP32-C6 invece che su un NTC: entità *Device temperature*. Il chip lavora circa 20 °C sopra l'aria che lo circonda (circa 42 °C sul banco a riposo), quindi le soglie sono più alte: relè forzato OFF a 85 °C, ritorno normale sotto 75 °C (`overheat_trip_c` / `overheat_reset_c`).
+- **Flash**: stesse regole e stessa sicurezza della Gen3 (header non isolato dalla rete, flash solo con la rete scollegata). Backup del firmware originale: `esptool.py --chip esp32c6 read_flash 0 0x800000 shelly1g4-backup.bin`. Primo flash: `esphome run thermostat-shelly1g4.yaml`, oppure l'immagine *Factory format* dalla dashboard di ESPHome; l'hotspot si chiama `thermostat-shelly1g4-xxxxxx`. La chiave API è `api_encryption_key_shelly`, la stessa della Gen3.
+- **OpenTherm**: pin 1 (uscita, GPIO18) e 3 (ingresso, GPIO17) dell'header; come sulla Gen3 il pin 3 è anche la ricezione della seriale, quindi il log si legge via rete. La [scheda adattatore](hardware/opentherm-adapter-shelly1/) di questo progetto va bene sia per la Gen3 sia per la Gen4.
 
 ## Log e usura della flash
 
@@ -281,6 +306,8 @@ L'impostazione vale per tutti i profili e per ogni spegnimento del firmware: gua
 ### Adattatore e collegamenti
 
 Serve un adattatore OpenTherm, ad esempio l'*OpenTherm Adapter* di Ihor Melnyk (due optoisolatori PC817: il lato caldaia è alimentato dalla linea OpenTherm, il lato termostato dai 3,3 V della scheda) o un modello compatibile.
+
+Per la **Shelly 1 Gen3 e Gen4** questo progetto ha una propria scheda adattatore con lo stesso circuito, 34 × 28,5 mm: si innesta direttamente sull'header a 7 pin e ha un morsetto a vite per i due fili OpenTherm. File KiCad, Gerber e file per un ordine già montato da JLCPCB sono in [`hardware/opentherm-adapter-shelly1`](hardware/opentherm-adapter-shelly1/). La versione 1.0 non è ancora stata provata con una caldaia reale.
 
 | Adattatore | Termostato |
 |---|---|
@@ -478,14 +505,14 @@ Il LED si può spegnere del tutto con l'interruttore *Status LED* (Settings → 
 
 ## LED di stato (Shelly)
 
-La Shelly ha un solo LED rosso: gli stati si distinguono dal ritmo. Dall'alto verso il basso, vale il primo che si verifica.
+La Shelly ha un solo LED (rosso sulla Gen3): gli stati si distinguono dal ritmo. Dall'alto verso il basso, vale il primo che si verifica.
 
 | LED | Significato |
 |---|---|
 | Acceso fisso, mentre il dispositivo si riavvia | reset di fabbrica in corso |
 | Lampeggio velocissimo (8 al secondo) | tasto della Shelly tenuto premuto: dopo 5 s parte il reset di fabbrica |
 | Lampeggio veloce (4 al secondo) | aggiornamento firmware in corso |
-| Lampeggio rapido (2 al secondo) | guasto: nessun dato di temperatura (sorgente remota in timeout) o surriscaldamento interno (NTC), con l'uscita forzata OFF; oppure, con l'uscita OpenTherm, guasto segnalato dalla caldaia |
+| Lampeggio rapido (2 al secondo) | guasto: nessun dato di temperatura (sorgente remota in timeout) o surriscaldamento interno (NTC sulla Gen3, temperatura del chip sulla Gen4), con l'uscita forzata OFF; oppure, con l'uscita OpenTherm, guasto segnalato dalla caldaia |
 | Lampeggio lento (1 al secondo) | hotspot / captive portal attivo (configurazione WiFi) |
 | Un lampo breve ogni 2 s | WiFi in connessione o rete persa (il controllo continua) |
 | Spento | termostato spento, nessuna richiesta di calore, oppure attesa dei primi dati dopo l'avvio |
@@ -513,19 +540,19 @@ I parametri sono tanti, quindi la WebUI può salvarli tutti in un file e ricaric
 ## Verifica effettuata
 
 **Sull'hardware reale**, dal proprietario del progetto (ESPHome 2026.11):
-- le tre versioni compilate, installate e in uso: ESP32-S3, M5Stack AtomS3 Lite e Shelly 1 Gen3 (ingresso SW e LED verificati, piedinatura dell'header misurata con firmware di prova);
+- le quattro versioni compilate, installate e in uso: ESP32-S3, M5Stack AtomS3 Lite, Shelly 1 Gen3 e Shelly 1 Gen4 (ingresso SW, tasto, relè e LED verificati, piedinatura dell'header misurata con firmware di prova); la Shelly 1 Gen4 con un gateway Ecowitt e un broker MQTT, dicembre 2026;
 - un gateway Ecowitt come sorgente di temperatura, anche attraverso il server MQTT integrato acceso su una Shelly, a cui erano collegati il gateway, un M5 e una seconda Shelly;
 - l'interfaccia e il programma settimanale mostrati a un installatore termoidraulico;
 - l'uscita OpenTherm di un termostato M5 con il [simulatore di caldaia](#simulatore-di-caldaia-opentherm-banco-di-prova) su un secondo AtomS3 Lite, collegati GPIO–GPIO con resistenze da 1 kΩ: 1511 richieste e 1511 risposte in 12 minuti, nessun errore di ricezione; il termostato ha mostrato stato, setpoint di mandata, mandata e ritorno, modulazione e fiamma. I comandi del simulatore hanno dato sul termostato: *Boiler fault* → stato *Boiler fault*; *Hot water tap open* → *flame on · hot water*, modulazione 100 %; *No response* → *No response from the boiler*, con mandata, ritorno, modulazione, fiamma e guasto vuoti finché il simulatore non risponde di nuovo; *Optional readings missing* → ritorno e modulazione vuoti. Dopo circa 5600 richieste in 35 minuti, ancora nessun errore di ricezione;
 - il [backup delle impostazioni](#backup-delle-impostazioni): un backup di un M5 ripristinato sullo stesso M5 dopo un reset di fabbrica (password reinserite a mano) e su una Shelly 1 Gen3, dove le impostazioni che la Shelly non ha sono state ignorate.
 
-**Non ancora provati sull'hardware**: l'uscita OpenTherm con una caldaia reale, e quindi un adattatore OpenTherm su una linea vera.
+**Non ancora provati sull'hardware**: l'uscita OpenTherm con una caldaia reale, e quindi un adattatore OpenTherm su una linea vera; la [scheda adattatore](hardware/opentherm-adapter-shelly1/) di questo progetto (versione 1.0: progetto verificato, schede ordinate, non ancora provata).
 
 **Sul PC**, a ogni modifica (`sh tests/run_tests.sh`, `sh tests/run_ui_tests.sh`, GitHub Actions):
 - la logica di controllo con una simulazione termica (isteresi, auto-tune e PID in riscaldamento e raffreddamento, fail-safe, fallback MQTT/Ecowitt → ENV III, protezione termica, colori LED e lampeggi del LED della Shelly);
 - l'uscita OpenTherm con un modello di caldaia: dopo l'assestamento la temperatura resta a 20,00 ± 0,01 °C con la caldaia sempre accesa e la mandata che modula tra 43,8 e 44,2 °C (nessuna accensione o spegnimento in 6 ore); mandata 0 con stanza calda, guasto del sensore e modo *Cooling*; auto-tune alla mandata massima; stati della linea OpenTherm;
 - il simulatore di caldaia contro un modello di come il componente `opentherm` di ESPHome scrive e legge la linea (bit da 500 µs; ricezione campionata ogni 200 µs con le stesse regole di decisione): 3000 messaggi in ogni direzione con fasi del timer casuali, ritardi d'interrupt fino a 150 µs e jitter in trasmissione fino a 60 µs; poi la caldaia simulata attraverso il protocollo (assestamento della mandata, cicli sotto la potenza minima, guasto, letture mancanti, acqua calda, ID sconosciuti, perdita del collegamento);
-- tutte le lambda dei quattro YAML e gli header C++, compilati con g++ contro interfacce ESPHome/ESP-IDF ricostruite (l'ambiente in cui il codice è stato scritto non ha ESPHome);
+- tutte le lambda dei cinque YAML e gli header C++, compilati con g++ contro interfacce ESPHome/ESP-IDF ricostruite (l'ambiente in cui il codice è stato scritto non ha ESPHome);
 - il bridge MQTT con un client esp-mqtt simulato (sanitizer attivi), compreso il parsing del payload Ecowitt GW3000 e il flag retained;
 - il ricevitore HTTP Ecowitt con un server ESP-IDF simulato (POST frammentato, payload nel percorso, richieste errate, cambio porta);
 - il server MQTT integrato su socket reali con un client MQTT scritto apposta (73 controlli, anche con AddressSanitizer): client 3.1 / 3.1.1 / 5, wildcard, retained, last will, keepalive, QoS 1 e 2, autenticazione, limite di client, sostituzione per client ID, sessioni persistenti, pacchetti frammentati e grandi, client lenti, inoltro dei dati Ecowitt HTTP, cambio porta;
@@ -533,14 +560,14 @@ I parametri sono tanti, quindi la WebUI può salvarli tutti in un file e ricaric
 - i profili di regolazione: valori di fabbrica, salvataggio come testo, passaggio da un profilo all'altro e ritorno, adozione delle impostazioni esistenti dopo l'aggiornamento, valori fuori scala, auto-tune interrotto al cambio di profilo;
 - la WebUI in Chrome headless contro un server che imita l'API web_server v3 di ESPHome (desktop e mobile, URL per object_id e per nome, set di entità ESP32-S3/M5 e Shelly, pagina Schedule, scheda OpenTherm, backup e ripristino delle impostazioni sullo stesso termostato e su un altro).
 
-GitHub Actions compila inoltre tutti i firmware con ESPHome 2026.11.1.
+GitHub Actions compila inoltre tutti i firmware, e il firmware di prova della Gen4, con ESPHome 2026.11.2.
 
 ## Risoluzione problemi
 
 - **`the ESP-IDF 'mqtt' component is not part of this build`**: la versione di ESPHome esclude il componente MQTT di ESP-IDF e `__init__.py` non è riuscito a riattivarlo. Aggiungere sotto `esp32: framework:` il componente gestito `espressif/mqtt` (sintassi `components:` della propria versione di ESPHome) e segnalare la versione usata.
 - **ENV III non trovato**: controllare cablaggio e pin; nello scan `i2c` all'avvio devono comparire 0x44 (SHT30) e 0x70 (QMP6988).
 - **Ecowitt: nessun dato**: verificare con MQTT Explorer il topic esatto e che il payload contenga il canale scelto (es. `temp1f` per CH1). Il log mostra `Ecowitt data on '…' has no value for sensor '…'` se il canale manca.
-- **Shelly: "Device temperature" irrealistica**: l'NTC non è calibrato; confrontarlo a freddo con la temperatura ambiente. Se la lettura fosse molto sbagliata le soglie di protezione vanno adeguate.
+- **Shelly: "Device temperature" irrealistica**: sulla Gen3 l'NTC non è calibrato; confrontarlo a freddo con la temperatura ambiente. Se la lettura fosse molto sbagliata le soglie di protezione vanno adeguate. Sulla Gen4 è la temperatura del chip, normalmente circa 20 °C sopra quella della stanza.
 - **OpenTherm "No response from the boiler"**: controllare l'alimentazione a 3,3 V dell'adattatore, i collegamenti incrociati (OUT → ingresso, IN → uscita) e i due fili verso i morsetti OpenTherm della caldaia; verificare sul manuale che la caldaia abbia davvero OpenTherm. Con i pin invertiti, o un adattatore diverso, il componente non riceve risposte valide: nel log compaiono gli errori di `opentherm`. Il [simulatore di caldaia](#simulatore-di-caldaia-opentherm-banco-di-prova) separa un problema di collegamento del termostato da un problema dell'adattatore o della caldaia.
 - **MQTT server "Error: cannot listen on port …"**: la porta è già usata (80 dalla WebUI, 8080 dal ricevitore Ecowitt): sceglierne un'altra. Il server riprova da solo ogni 30 s.
 - **Il termostato con il server non si collega a sé stesso**: *MQTT enabled* deve essere acceso e l'indirizzo del broker vuoto (oppure `127.0.0.1`); con utente e password impostati nel server e un utente diverso in *MQTT broker*, vale quello di *MQTT broker*.
@@ -548,12 +575,12 @@ GitHub Actions compila inoltre tutti i firmware con ESPHome 2026.11.1.
 
 ## Contribuire
 
-- **OpenTherm**: chi ha una caldaia OpenTherm può aprire una segnalazione con il modulo [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose): marca e modello, adattatore, stato mostrato, letture disponibili e qualche riga di log. È utile anche sapere che funziona.
+- **OpenTherm**: chi ha una caldaia OpenTherm può aprire una segnalazione con il modulo [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose): marca e modello, adattatore, stato mostrato, letture disponibili e qualche riga di log. È utile anche sapere che funziona. Lo stesso modulo serve per le segnalazioni sulla [scheda adattatore](hardware/opentherm-adapter-shelly1/).
 - **Problemi**: modulo *Problem report*, con scheda, versione del firmware e di ESPHome, log.
 - **Modifiche al codice**: prima della pull request, `sh tests/run_tests.sh` e `sh tests/run_ui_tests.sh`; GitHub Actions li riesegue e compila tutti i firmware. I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.
 
 ## Licenza e riconoscimenti
 
-Codice e documentazione sono distribuiti con licenza [MIT](LICENSE).
+Codice, documentazione e la scheda adattatore in `hardware/` sono distribuiti con licenza [MIT](LICENSE).
 
-Il progetto usa [ESPHome](https://esphome.io) e il suo componente `opentherm`; l'adattatore di riferimento è l'*OpenTherm Adapter* di [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter). OpenTherm è un marchio dell'OpenTherm Association; Ecowitt, Shelly e M5Stack sono marchi dei rispettivi proprietari. Il progetto non è affiliato a nessuno di loro.
+Il progetto usa [ESPHome](https://esphome.io) e il suo componente `opentherm`; l'adattatore di riferimento è l'*OpenTherm Adapter* di [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter), il cui circuito è usato anche dalla scheda adattatore di questo progetto. OpenTherm è un marchio dell'OpenTherm Association; Ecowitt, Shelly e M5Stack sono marchi dei rispettivi proprietari. Il progetto non è affiliato a nessuno di loro.

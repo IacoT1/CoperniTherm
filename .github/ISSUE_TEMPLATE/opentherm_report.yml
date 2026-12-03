@@ -18,7 +18,7 @@ body:
     id: adapter
     attributes:
       label: OpenTherm adapter
-      placeholder: "Ihor Melnyk OpenTherm Adapter, DIYLESS, own design, ..."
+      placeholder: "CoperniTherm adapter board v1.0 (Shelly), Ihor Melnyk OpenTherm Adapter, DIYLESS, own design, ..."
     validations:
       required: true
   - type: dropdown
@@ -29,6 +29,7 @@ body:
         - "ESP32-S3 (smart-thermostat.yaml)"
         - "M5Stack AtomS3 Lite (thermostat-m5.yaml)"
         - "Shelly 1 Gen3 (thermostat-shelly1g3.yaml)"
+        - "Shelly 1 Gen4 (thermostat-shelly1g4.yaml)"
         - "Other"
     validations:
       required: true
@@ -36,7 +37,7 @@ body:
     id: version
     attributes:
       label: Firmware version and ESPHome version
-      placeholder: "1.9.0, ESPHome 2026.11.1"
+      placeholder: "1.11.0, ESPHome 2026.11.2"
   - type: dropdown
     id: status
     attributes:
