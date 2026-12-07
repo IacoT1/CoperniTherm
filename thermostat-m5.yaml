@@ -56,7 +56,7 @@ esphome:
   comment: "Thermostat M5 (AtomS3 Lite) - ENV III / MQTT sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-m5"
-    version: "1.11.0"
+    version: "1.12.0"
   on_boot:
     - priority: 600
       then:
@@ -1923,7 +1923,7 @@ script:
           const auto &src = tstat::last_source();
           const bool cool = id(operating_mode).active_index().value_or(0) == 1;
           const bool pid = id(control_algorithm).active_index().value_or(0) == 1;
-          const int src_pref = (int) id(temperature_source).active_index().value_or(0) + ${source_index_offset};
+          const int src_pref = ((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}) % 3;
           const float pid_out = ctl.pid_output() * 100.0f;
           const int route = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
           const int prof = (int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM);
@@ -2030,7 +2030,7 @@ script:
               .num("autotune_max_rise", id(autotune_max_rise).state, 0)
               .num("autotune_max_fall", id(autotune_max_fall).state, 0)
               .num("autotune_cycles", id(autotune_cycles).state, 0)
-              .str("sensor_source", tstat::source_pref_key((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}))
+              .str("sensor_source", tstat::source_pref_key(((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}) % 3))
               .str("sensor_topic", id(mqtt_sensor_topic).state)
               .str("ecowitt_topic", id(ecowitt_topic).state)
               .str("ecowitt_sensor", tstat::ecowitt_sensor_key((int) id(ecowitt_sensor).active_index().value_or(0)))
@@ -2148,7 +2148,7 @@ interval:
 
           // ---- temperature source (MQTT -> SHT3x automatic fallback)
           tstat::SourceConfig sc;
-          sc.pref = (tstat::SourcePref) ((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset});
+          sc.pref = (tstat::SourcePref) (((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}) % 3);
           sc.ecowitt_relative = id(ecowitt_pressure_type).active_index().value_or(0) == 0;
           sc.mqtt_timeout_ms = (uint32_t) (id(mqtt_sensor_timeout).state * 1000.0f);
           sc.sht_timeout_ms = ${sht3x_timeout_ms};

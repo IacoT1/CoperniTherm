@@ -14,7 +14,7 @@ WWW = sys.argv[1]
 PORT = int(sys.argv[2])
 URL_MODE = sys.argv[3] if len(sys.argv) > 3 else "object_id"  # "name", or "v2026" (ids "domain/Name", URLs by name)
 OTA = not (len(sys.argv) > 4 and sys.argv[4] == "noota")
-# MOCK_DEVICE=shelly -> entity set of thermostat-shelly1g3.yaml (no ENV III, no LED)
+# MOCK_DEVICE=shelly -> entity set of thermostat-shelly1g3.yaml (optional ENV III not connected, no LED)
 import os
 DEVICE = os.environ.get("MOCK_DEVICE", "s3")
 
@@ -61,7 +61,7 @@ ent("text_sensor", "IP address", "192.168.1.57")
 ent("text_sensor", "WiFi SSID", "HomeNet")
 ent("text_sensor", "MAC address", "DC:DA:0C:A1:B2:C3")
 ent("text_sensor", "ESPHome version", "2026.10.2")
-ent("text_sensor", "Firmware version", "1.11.0")
+ent("text_sensor", "Firmware version", "1.12.0")
 ent("switch", "Thermostat", True)
 ent("switch", "MQTT enabled", True)
 ent("switch", "MQTT verify hostname", True)
@@ -150,10 +150,10 @@ ent("text_sensor", "MQTT server status", "Running on port 1883 - 4 of 16 clients
 ent("text_sensor", "MQTT server clients", "smart-thermostat-a1b2c3 (local), GW3000A (192.168.1.40), "
     "thermostat-shelly1g3-d74480 (192.168.1.61), thermostat-shelly1g3-df832c (192.168.1.62)")
 if DEVICE == "shelly":
-    for k in ("sensor/sht3x_temperature", "sensor/sht3x_humidity", "sensor/qmp6988_pressure",
-              "switch/sea_level_pressure_local", "number/sht3x_temperature_offset", "number/sht3x_humidity_offset"):
-        del E[k]
-    E["select/temperature_source"].update(value="Ecowitt", option=["MQTT (JSON)", "Ecowitt"])
+    # optional ENV III (Grove of the OpenTherm adapter v2.0): entities present, no sensor connected
+    for k in ("sensor/sht3x_temperature", "sensor/sht3x_humidity", "sensor/qmp6988_pressure"):
+        E[k]["value"] = None
+    E["select/temperature_source"].update(value="Ecowitt", option=["MQTT (JSON)", "Ecowitt", "ENV III (SHT30 + QMP6988)"])
     E["text_sensor/active_sensor"]["value"] = "Ecowitt"
     ent("sensor", "Device temperature", 41.3, uom="°C")
     ent("binary_sensor", "Overheat", False)

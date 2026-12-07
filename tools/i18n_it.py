@@ -557,10 +557,10 @@ UI = {
     "Status": "Stato",
     # settings: temperature source
     "Temperature source": "Sorgente temperatura",
-    "Where the room temperature comes from: the local M5Stack ENV III (SHT30 + QMP6988 on I\\u00b2C, ":
-        "Da dove arriva la temperatura ambiente: il sensore locale M5Stack ENV III (SHT30 + QMP6988 su I\\u00b2C, ",
-    "not on the Shelly version), an external device publishing JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ":
-        "non sulla versione Shelly), un dispositivo esterno che pubblica JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ",
+    "Where the room temperature comes from: the local M5Stack ENV III (SHT30 + QMP6988 on I\\u00b2C; ":
+        "Da dove arriva la temperatura ambiente: il sensore locale M5Stack ENV III (SHT30 + QMP6988 su I\\u00b2C; ",
+    "on the Shelly only on the Grove connector of the OpenTherm adapter v2.0, with the Shelly powered at 12 V SELV), an external device publishing JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ":
+        "sulla Shelly solo sul connettore Grove dell'adattatore OpenTherm v2.0, con la Shelly alimentata a 12 V SELV), un dispositivo esterno che pubblica JSON <code>{\"temperature\": 21.5, \"humidity\": 45, \"pressure\": 1013.2}</code> ",
     "on an MQTT topic (humidity and pressure optional), or an <b>Ecowitt</b> gateway, which sends its data directly to the thermostat ":
         "su un topic MQTT (umidità e pressione facoltative), oppure un gateway <b>Ecowitt</b>, che invia i dati direttamente al termostato ",
     "(HTTP, no broker needed) or through MQTT. ": "(HTTP, senza broker) o tramite MQTT. ",

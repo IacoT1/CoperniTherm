@@ -18,7 +18,7 @@ body:
     id: adapter
     attributes:
       label: OpenTherm adapter
-      placeholder: "CoperniTherm adapter board v1.0 (Shelly), Ihor Melnyk OpenTherm Adapter, DIYLESS, own design, ..."
+      placeholder: "CoperniTherm adapter board v1.0 or v2.0 (Shelly), Ihor Melnyk OpenTherm Adapter, DIYLESS, own design, ..."
     validations:
       required: true
   - type: dropdown

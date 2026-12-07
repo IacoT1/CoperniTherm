@@ -61,12 +61,25 @@ with sync_playwright() as p:
     time.sleep(0.5)
     srcsel = page.locator(".field:has(.fl:text-is('Temperature source')) select")
     check(srcsel.evaluate("s => Array.from(s.options).map(o => o.value).join('|')") == "MQTT (JSON)|Ecowitt",
-          "only MQTT JSON and Ecowitt offered")
+          "only MQTT JSON and Ecowitt offered (ENV III not connected)")
     check(page.locator(".field:has(.fl:text-is('Status LED')) .toggle").count() == 1, "Status LED switch shown (red LED of the Shelly)")
     for label in ("ENV III temperature offset", "ENV III humidity offset", "Sea-level pressure: ENV III", "ENV III"):
         check(not page.locator(f".field:has(.fl:text-is('{label}'))").first.is_visible()
               if page.locator(f".field:has(.fl:text-is('{label}'))").count() else True, f"'{label}' hidden")
     check(page.is_visible(".field:has(.fl:text-is('Ecowitt topic')) input"), "Ecowitt fields visible")
+    # ENV III connected to the Grove of the adapter v2.0: option and fields appear
+    server_set("sensor/sht3x_temperature", 21.37)
+    server_set("sensor/sht3x_humidity", 48.2)
+    server_set("sensor/qmp6988_pressure", 958.4)
+    time.sleep(0.6)
+    check(srcsel.evaluate("s => Array.from(s.options).map(o => o.value).join('|')") == "MQTT (JSON)|Ecowitt|ENV III (SHT30 + QMP6988)",
+          "ENV III offered once the sensor delivers data")
+    for label in ("ENV III temperature offset", "ENV III humidity offset", "Sea-level pressure: ENV III"):
+        check(page.locator(f".field:has(.fl:text-is('{label}'))").first.is_visible(), f"'{label}' visible with the ENV III")
+    srcsel.select_option("ENV III (SHT30 + QMP6988)")
+    time.sleep(0.5)
+    check(any(l["params"].get("option") == "ENV III (SHT30 + QMP6988)" and l["matched"] for l in server_log()),
+          "ENV III source POST")
     card = ".card:has(h2:text-is('Input and protection'))"
     check(page.is_visible(card), "input and protection card visible")
     ct = page.inner_text(card)

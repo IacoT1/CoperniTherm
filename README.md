@@ -11,7 +11,7 @@ ESPHome firmware for a smart thermostat, in four versions that share the web int
 | **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), dry-contact relay, SW input, internal NTC, red LED |
 | **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), dry-contact relay, SW input, LED |
 
-The ESP32-S3 and M5 versions use the **M5Stack ENV III (U001-C)** module as local sensor: SHT30 (0x44, temperature and humidity) and QMP6988 (0x70, atmospheric pressure) on I²C. The Shelly versions **have no local sensor** (see [Shelly 1 Gen3 version](#shelly-1-gen3-version)). For the Shelly there is also an [OpenTherm adapter board](hardware/opentherm-adapter-shelly1/) designed for this project. All of them can read the temperature from MQTT, as JSON, or directly from an **Ecowitt** gateway.
+The ESP32-S3 and M5 versions use the **M5Stack ENV III (U001-C)** module as local sensor: SHT30 (0x44, temperature and humidity) and QMP6988 (0x70, atmospheric pressure) on I²C. On the Shelly versions the ENV III is optional: it plugs into the Grove connector of the [OpenTherm adapter board](hardware/opentherm-adapter-shelly1/) v2.0 designed for this project, with the Shelly powered at 12 V DC SELV (see [ENV III on the Shelly](#env-iii-on-the-shelly-adapter-v20)). All of them can read the temperature from MQTT, as JSON, or directly from an **Ecowitt** gateway.
 
 **English** · [Italiano](README.it.md)
 
@@ -43,11 +43,11 @@ The owner of the project calls artificial intelligence a *Copernican revolution*
 - **Open hotspot + captive portal** for the WiFi setup; the hotspot switches itself off as soon as the connection succeeds.
 - **Factory reset** from the web UI (with confirmation) or by holding the **physical button** for 5 s: erases everything (WiFi included) and restarts in hotspot mode.
 - **Temperature source**, three choices:
-  - **ENV III (SHT30 + QMP6988)** on I²C (not on the Shelly);
+  - **ENV III (SHT30 + QMP6988)** on I²C (on the Shelly only through the [OpenTherm adapter v2.0](#env-iii-on-the-shelly-adapter-v20));
   - **MQTT (JSON)**: a topic with `{"temperature": .., "humidity": .., "pressure": ..}` (humidity and pressure optional);
   - **Ecowitt**: the data of an Ecowitt gateway, sent **directly to the thermostat over HTTP** (no broker needed) or through MQTT, with a choice of the temperature sensor (gateway, external CH1…CH8, outdoor array) and of the pressure (relative or absolute), see [Ecowitt](#ecowitt).
 
-  With a remote source, if no data arrives within the timeout (default 120 s) the thermostat switches **automatically** to the ENV III and goes back to the remote source when the data resumes; on the Shelly, which has no local sensor, the relay goes OFF. Humidity and pressure follow the active source; if the remote message does not contain them, the ENV III values are used. Separate calibration offsets for the local and the remote sensor (MQTT and Ecowitt share the same).
+  With a remote source, if no data arrives within the timeout (default 120 s) the thermostat switches **automatically** to the ENV III and goes back to the remote source when the data resumes; without a local sensor (a Shelly without the ENV III) the relay goes OFF. Humidity and pressure follow the active source; if the remote message does not contain them, the ENV III values are used. Separate calibration offsets for the local and the remote sensor (MQTT and Ecowitt share the same).
 - **Sea-level pressure** (optional): with the *Altitude* set, the absolute pressure of the QMP6988 and/or the one received over MQTT can be reduced to sea level, with two separate switches (*Settings → Temperature source → Atmospheric pressure*).
 - **Weekly schedule**: one setpoint for every hour of the 7 days, with *Manual* / *Schedule* mode; time from NTP (server chosen in the web UI) or, without it, from the Ecowitt gateway; see [Weekly schedule](#weekly-schedule).
 - **Control**: hysteresis (0.1 °C steps) or **PID** with time-proportioned relay and **auto-tune** (relay method, Ziegler-Nichols / Tyreus-Luyben / No overshoot rules).
@@ -81,7 +81,7 @@ The owner of the project calls artificial intelligence a *Copernican revolution*
 │   └── tstat_mqtt_ca.h          custom CA for "TLS (custom CA)"
 ├── components/otsim/            boiler simulator: boiler side of the OpenTherm protocol and thermal model
 ├── www/app.js, www/app.css      shared web UI (embedded in the firmware as /0.js and /0.css)
-├── hardware/opentherm-adapter-shelly1/  OpenTherm adapter board for the Shelly 1 Gen3 / Gen4 (KiCad, Gerbers, JLCPCB files)
+├── hardware/opentherm-adapter-shelly1/  OpenTherm adapter board for the Shelly 1 Gen3 / Gen4, v1.0 and v2.0 with Grove (KiCad, Gerbers, JLCPCB files)
 ├── docs/img/                    images of this document
 ├── tests/                       simulations and tests used for the verification (not needed to build)
 ├── tools/make_ita.py            builds the Italian version (texts in tools/i18n_it.py)
@@ -91,14 +91,14 @@ The owner of the project calls artificial intelligence a *Copernican revolution*
 └── LICENSE                      MIT license
 ```
 
-The four thermostat YAML files differ only in the hardware (the Shellys also have the SW input, a single LED instead of the RGB one, no ENV III, and a thermal protection on the NTC of the Gen3 or on the chip temperature of the Gen4): a change to `components/` or `www/` applies to all of them (rebuild the firmwares). The web UI shows only the fields of the entities present on the device. The **Italian version** is generated from this one with `python3 tools/make_ita.py` (it creates `../thermostat-esphome-ita`): the script translates the interface, the entity names, the options and the status texts, and reports every English text it no longer finds, so the two versions stay aligned.
+The four thermostat YAML files differ only in the hardware (the Shellys also have the SW input, a single LED instead of the RGB one, the ENV III only through the OpenTherm adapter v2.0, and a thermal protection on the NTC of the Gen3 or on the chip temperature of the Gen4): a change to `components/` or `www/` applies to all of them (rebuild the firmwares). The web UI shows only the fields of the entities present on the device. The **Italian version** is generated from this one with `python3 tools/make_ita.py` (it creates `../thermostat-esphome-ita`): the script translates the interface, the entity names, the options and the status texts, and reports every English text it no longer finds, so the two versions stay aligned.
 
 ## Wiring (editable in `substitutions`)
 
 | Function | Smart Thermostat (ESP32-S3) | Thermostat-M5 (AtomS3 Lite) | Thermostat-Shelly1G3 | Thermostat-Shelly1G4 | Notes |
 |---|---|---|---|---|---|
-| ENV III SDA | GPIO1 | GPIO2 (Grove) | — | — | SHT30 0x44, QMP6988 0x70 |
-| ENV III SCL | GPIO2 | GPIO1 (Grove) | — | — | |
+| ENV III SDA | GPIO1 | GPIO2 (Grove) | GPIO21 (header pin 2, adapter v2.0) | GPIO16 (header pin 2, adapter v2.0) | SHT30 0x44, QMP6988 0x70 |
+| ENV III SCL | GPIO2 | GPIO1 (Grove) | GPIO9 (header pin 6, adapter v2.0) | GPIO9 (header pin 6, adapter v2.0) | |
 | Relay | GPIO5 | GPIO39 | GPIO5 | GPIO5 | `relay_inverted: "true"` for active-low modules |
 | Reset button | GPIO4 | GPIO5 | GPIO4 (Shelly button) | GPIO4 (Shelly button) | button to GND, internal pull-up |
 | Status LED | GPIO21 (WS2812) | GPIO35 (WS2812) | GPIO19 (red, on when low) | GPIO15 (on when low) | already on the board |
@@ -107,7 +107,7 @@ The four thermostat YAML files differ only in the hardware (the Shellys also hav
 | OpenTherm input (← adapter OUT) | GPIO7 | GPIO7 (header G7) | GPIO20 (header pin 3, U0RXD) | GPIO17 (header pin 3, U0RXD) | internal pull-up |
 | OpenTherm output (→ adapter IN) | GPIO6 | GPIO8 (header G8) | GPIO6 (header pin 1, ESP_DBG_UART) | GPIO18 (header pin 1) | |
 
-ENV III Grove cable: yellow = SCL, white = SDA, red = VCC, black = GND. On the AtomS3 Lite the Grove connector is all you need. On the ESP32-S3 board, power the module from the 3V3 pin, so the I²C lines never see 5 V.
+ENV III Grove cable: yellow = SDA, white = SCL, red = VCC, black = GND. On the AtomS3 Lite the Grove connector is all you need. On the ESP32-S3 board, power the module from the 3V3 pin, so the I²C lines never see 5 V. On the Shelly it plugs into the Grove connector of the OpenTherm adapter v2.0 (see [ENV III on the Shelly](#env-iii-on-the-shelly-adapter-v20)).
 
 If red and green of the LED look swapped, change `status_led_channel_colors` (default `GRB`, alternative `RGB`).
 
@@ -117,7 +117,7 @@ If red and green of the LED look swapped, change `status_led_channel_colors` (de
 2. First flash over USB: `esphome run smart-thermostat.yaml` or `esphome run thermostat-m5.yaml` (for the Shelly see [Shelly 1 Gen3 version](#shelly-1-gen3-version) and [Shelly 1 Gen4 version](#shelly-1-gen4-version)). On the ESP32-S3 board, if the port is not seen, hold BOOT while plugging in the cable; on the AtomS3 Lite hold the side reset button for about 2 seconds (an internal green LED lights up).
 3. Later updates: OTA from the dashboard/CLI, encrypted with the same key as the project's API (`ota: encryption:`). Without that key, the upload from the web UI (step 4) and USB flashing remain.
 4. Or from the web UI: *Settings → Firmware update*. The file comes from the ESPHome dashboard with *Install → Manual download → OTA format* (`.ota.bin`, not the *factory* image); from the command line, `esphome upload <file>.yaml --ota-platform web_server`. During the update the relay is OFF; the settings are kept; at the end the page reloads by itself when the device answers again.
-   The version of the firmware (e.g. `1.11.0`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
+   The version of the firmware (e.g. `1.12.0`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
    **Security**: the web upload is not covered by the encryption of the native OTA, so anyone on the LAN can upload a firmware. On an untrusted network, enable `auth:` under `web_server:` (user and password for the whole web UI) or remove `- platform: web_server` under `ota:`. For the same reason ESPHome may show an informative warning while building.
 
 The device name gets the MAC suffix (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), useful with several thermostats. In Home Assistant each project asks for its own key: `api_encryption_key` for Smart Thermostat, `api_encryption_key_m5` for Thermostat-M5, `api_encryption_key_shelly` for Thermostat-Shelly1G3 and Thermostat-Shelly1G4 (if you use your own `secrets.yaml`, add this key).
@@ -203,23 +203,36 @@ Until the time is known the setpoint stays as set (*Clock not synchronized*). Du
 | Pin | Label | GPIO |
 |---|---|---|
 | 1 | ESP_DBG_UART | GPIO6 |
-| 2 | U0TXD | GPIO21 |
+| 2 | U0TXD | GPIO21 (Grove SDA on the adapter v2.0) |
 | 3 | U0RXD | GPIO20 |
 | 4 | +3.3_ESP | 3.3 V supply |
 | 5 | RESET | EN |
-| 6 | GPIO0 | GPIO9 (boot pin of the C3: to GND at power-on = download mode) |
+| 6 | GPIO0 | GPIO9 (boot pin of the C3: to GND at power-on = download mode; Grove SCL on the adapter v2.0) |
 | 7 | GND | ground |
 
 The header is **not isolated from the mains**: the ground of the electronics is the L (⊥) terminal, which with AC power is the live wire. Use it only with the Shelly powered from DC by an isolated (SELV) supply and the mains disconnected: 12 V⎓ between +12V and L (⊥), or 24–48 V⎓ between N (+) and L (⊥), as printed on the case.
 
 The OpenTherm adapter uses pins 1 (output, GPIO6), 3 (input, GPIO20), 4 (3.3 V) and 7 (GND); see [OpenTherm](#opentherm-modulating-boilers). Pin 3 is also the serial receive line, so the firmware does not write the log to the serial port (`logger: baud_rate: 0`): read the log from the web UI, from Home Assistant or with `esphome logs` over the network. Flashing from the header still works with the adapter **disconnected**: the boot pin (6) to GND at power-on starts the bootloader of the C3, which uses pins 2 and 3 whatever the firmware.
 
-**Safety**: the Shelly is powered directly from the mains and its electronics (header included) are **not isolated from the 230 V**. This is why it has no local sensor: never connect the ENV III. Flash it **only** from the 1.27 mm serial header (3.3 V, GND, TX, RX and the boot pin to GND at power-on; pinout in the ESPHome devices database and in the Shelly knowledge base) with the device **disconnected from the mains** and powered by the 3.3 V USB-serial adapter. Never connect a PC or an adapter while the mains is wired to L and N; after the first flash, updates go over the air. It is wise to back up the original firmware first (`esptool.py --chip esp32c3 read_flash 0 0x800000 shelly1g3-backup.bin`).
+### ENV III on the Shelly (adapter v2.0)
+
+Version 2.0 of the [OpenTherm adapter](hardware/opentherm-adapter-shelly1/) has a **Grove connector** wired to header pins 2 (SDA), 6 (SCL), 4 (3.3 V) and 7 (GND): the M5Stack ENV III plugs in with its own cable. Both Shelly firmwares include it (I²C on GPIO21 and GPIO9 on the Gen3, GPIO16 and GPIO9 on the Gen4), with no changes to the YAML.
+
+- As soon as the sensor delivers data, *ENV III (SHT30 + QMP6988)* appears among the options of *Settings → Temperature source*, together with its offsets and the *Sea-level pressure: ENV III* switch. With MQTT or Ecowitt selected, it is also the backup sensor when the remote data stops arriving, as on the other versions.
+- **Only with the Shelly powered at 12 V DC SELV.** The Grove connector, the cable and the sensor are at the potential of the header, which with mains power is live: never use them on a Shelly powered from the mains.
+- Without a sensor connected nothing changes: the option stays hidden, and the log shows at start-up that no I²C device was found and that the SHT3x and QMP6988 are marked as failed. This is harmless.
+- GPIO9 is the boot pin: the pull-ups of the ENV III keep it high, as a normal start needs. A Grove module that pulled SCL low at power-on would stop the Shelly from starting.
+- Other 3.3 V I²C Grove modules can be added to the YAML, on the `bus_i2c` bus.
+- The adapter v1.0 has no Grove connector (pins 2 and 6 are not connected).
+
+**Safety**: the Shelly is powered directly from the mains and its electronics (header included) are **not isolated from the 230 V**. So the ENV III must never be connected to a Shelly powered from the mains: it can be used only on the Grove connector of the OpenTherm adapter v2.0, with the Shelly powered from 12 V DC SELV (see [ENV III on the Shelly](#env-iii-on-the-shelly-adapter-v20)). Flash it **only** from the 1.27 mm serial header (3.3 V, GND, TX, RX and the boot pin to GND at power-on; pinout in the ESPHome devices database and in the Shelly knowledge base) with the device **disconnected from the mains** and powered by the 3.3 V USB-serial adapter. Never connect a PC or an adapter while the mains is wired to L and N; after the first flash, updates go over the air. It is wise to back up the original firmware first (`esptool.py --chip esp32c3 read_flash 0 0x800000 shelly1g3-backup.bin`).
+
+**Do not damage the header**: inside the Shelly the header is a 1.27 mm female socket made for the 0.4 mm square pins of a standard 1.27 mm pin header. Flash it with such a header (or a ready-made 1.27 mm cable), **never with solid wires or needles**: the 0.5 mm conductors of a network cable, often suggested for this, spread the contacts for good. Afterwards a 0.4 mm pin no longer holds, and the OpenTherm adapter or the Shelly Add-on will not make reliable contact. This happened on the two Shelly devices used to develop this project.
 
 First flash: `esphome run thermostat-shelly1g3.yaml`, choosing the serial port. The hotspot is called `thermostat-shelly1g3-xxxxxx`.
 
 Differences from the other versions:
-- *Temperature source*: only **MQTT (JSON)** and **Ecowitt**. Without data within the timeout the relay goes OFF (there is no backup sensor). With the HTTP receiver, the Shelly and the Ecowitt gateway are all you need: no broker and no home automation server.
+- *Temperature source*: **MQTT (JSON)** and **Ecowitt**, plus the **ENV III** when it is connected to the [adapter v2.0](#env-iii-on-the-shelly-adapter-v20). Without data within the timeout the relay goes OFF, unless the ENV III is delivering data. With the HTTP receiver, the Shelly and the Ecowitt gateway are all you need: no broker and no home automation server.
 - **SW input** (*Switch input mode*): *Disabled*, *On/off switch* (closed = thermostat on, open = off) or *Push button (toggle)* (each press switches on/off). The input acts on changes of state, so the web UI and Home Assistant can always change the state until the next change. The state read is shown in *Settings → Input and protection → Switch input* even with the input *Disabled*. The switch goes between SW and the L (⊥) terminal, as printed on the case: with AC power that is the live wire, with DC the ground. With AC power the SW input gives one pulse per half-wave: the filter treats it as closed at the first pulse and as open after 100 ms without pulses (with DC it works as a debounce). If the input looks inverted, set `switch_input_inverted: "true"`.
 - **Thermal protection**: entities *Device temperature* (internal NTC) and *Overheat*. Above 75 °C the relay is forced OFF (state *Overheat protection*, banner in the web UI, MQTT event `{"event":"overheat","state":"ON",...}`); it goes back to normal below 65 °C. The thresholds are `overheat_trip_c` / `overheat_reset_c`. The NTC calibration is approximate (values from the ESPHome database).
 - **Red LED** with a different blink pattern for each state, see [Status LED (Shelly)](#status-led-shelly); it can be switched off with *Status LED*.
@@ -234,17 +247,17 @@ The Shelly 1 Gen4 uses the **ESP-Shelly-C68F module, i.e. an ESP32-C6** (single 
 | Pin | Function | GPIO |
 |---|---|---|
 | 1 | OpenTherm output (→ adapter IN) | GPIO18 |
-| 2 | U0TXD | GPIO16 |
+| 2 | U0TXD, Grove SDA (adapter v2.0) | GPIO16 |
 | 3 | U0RXD, OpenTherm input (← adapter OUT) | GPIO17 |
 | 4 | +3.3 V supply | — |
 | 5 | RESET | EN |
-| 6 | boot pin | GPIO9 (to GND at power-on = download mode) |
+| 6 | boot pin, Grove SCL (adapter v2.0) | GPIO9 (to GND at power-on = download mode) |
 | 7 | GND | ground |
 
 Differences from the Gen3:
 - **Thermal protection** on the temperature sensor inside the ESP32-C6 instead of an NTC: entity *Device temperature*. The chip runs about 20 °C above the air around it (about 42 °C on the bench at rest), so the thresholds are higher: relay forced OFF at 85 °C, back to normal below 75 °C (`overheat_trip_c` / `overheat_reset_c`).
 - **Flashing**: same rules and same safety as the Gen3 (header not isolated from the mains, flash only with the mains disconnected). Backup of the original firmware: `esptool.py --chip esp32c6 read_flash 0 0x800000 shelly1g4-backup.bin`. First flash: `esphome run thermostat-shelly1g4.yaml`, or the *Factory format* image from the ESPHome dashboard; the hotspot is called `thermostat-shelly1g4-xxxxxx`. The API key is `api_encryption_key_shelly`, the same as the Gen3.
-- **OpenTherm**: header pins 1 (output, GPIO18) and 3 (input, GPIO17); as on the Gen3, pin 3 is also the serial receive line, so the log is read over the network. The [adapter board](hardware/opentherm-adapter-shelly1/) of this project fits both the Gen3 and the Gen4.
+- **OpenTherm**: header pins 1 (output, GPIO18) and 3 (input, GPIO17); as on the Gen3, pin 3 is also the serial receive line, so the log is read over the network. The [adapter board](hardware/opentherm-adapter-shelly1/) of this project fits both the Gen3 and the Gen4; on the v2.0 the ENV III uses pins 2 (GPIO16) and 6 (GPIO9), see [ENV III on the Shelly](#env-iii-on-the-shelly-adapter-v20).
 
 ## Logs and flash wear
 
@@ -309,7 +322,7 @@ The setting applies to all profiles and to every shutdown by the firmware: senso
 
 You need an OpenTherm adapter, for example the *OpenTherm Adapter* by Ihor Melnyk (two PC817 optocouplers: the boiler side is powered by the OpenTherm line, the thermostat side by the 3.3 V of the board) or a compatible one.
 
-For the **Shelly 1 Gen3 and Gen4** this project has its own adapter board with the same circuit, 34 × 28.5 mm: it plugs straight into the 7-pin header and has a screw terminal for the two OpenTherm wires. KiCad files, Gerbers and the files for an assembled order at JLCPCB are in [`hardware/opentherm-adapter-shelly1`](hardware/opentherm-adapter-shelly1/). Version 1.0 has not yet been tested with a real boiler.
+For the **Shelly 1 Gen3 and Gen4** this project has its own adapter board with the same circuit (v1.0 34 × 28.5 mm, v2.0 36.5 × 32 mm): it plugs straight into the 7-pin header and has a screw terminal for the two OpenTherm wires. KiCad files, Gerbers and the files for an assembled order at JLCPCB are in [`hardware/opentherm-adapter-shelly1`](hardware/opentherm-adapter-shelly1/). Version 1.0 works on the bench and has not yet been tested with a real boiler; version 2.0 adds a Grove connector for the ENV III and other I²C modules (boards in production, December 2026).
 
 | Adapter | Thermostat |
 |---|---|
@@ -472,7 +485,7 @@ The *MQTT server* card of the web UI shows the state, the list of connected clie
 Good to know:
 
 - **Fixed address**: the other thermostats and the gateway find the server through its IP address. Make a **DHCP reservation** in the router for the thermostat with the server, once, at installation time.
-- **A single central point**: if the thermostat with the server switches off or restarts, the others lose the Ecowitt data. After the *Remote sensor timeout* they do what they always do: the versions with ENV III switch to the local sensor, the Shelly keeps the relay off (sensor fault). When the server comes back, everyone reconnects by itself. Put the server on the thermostat with the most reliable power supply.
+- **A single central point**: if the thermostat with the server switches off or restarts, the others lose the Ecowitt data. After the *Remote sensor timeout* they do what they always do: the thermostats with an ENV III switch to the local sensor, the others keep the relay off (sensor fault). When the server comes back, everyone reconnects by itself. Put the server on the thermostat with the most reliable power supply.
 - **Clients**: up to 16 (`mqtt_server_max_clients` under `tstat:` in the YAML, 1 to 16); the 17th gets the "server unavailable" refusal. A client that reconnects with the same client ID takes the place of the old connection.
 - **Protocol**: MQTT 3.1, 3.1.1 and 5; wildcards `+` and `#`, last will, retained messages, keepalive enforced (connection closed and last will sent after 1.5 times the keepalive without traffic). Messages are delivered with **QoS 0**; QoS 1 and 2 publications are accepted and acknowledged. Persistent sessions (clean session = 0): the server remembers the subscriptions, not the messages. No TLS, shared subscriptions or topic aliases (MQTT 5).
 - **Retained messages**: kept in RAM, up to 128 topics and 24 KB; they are lost when the server restarts, but every thermostat publishes everything again when it reconnects.
@@ -548,7 +561,7 @@ There are many parameters, so the web UI can save them all to a file and load th
 - the OpenTherm output of an M5 thermostat against the [boiler simulator](#opentherm-boiler-simulator-bench-test) on a second AtomS3 Lite, connected GPIO to GPIO with 1 kΩ resistors: 1511 requests and 1511 answers in 12 minutes, no receive errors; the thermostat showed status, flow setpoint, flow and return temperature, modulation and flame. The commands of the simulator gave on the thermostat: *Boiler fault* → status *Boiler fault*; *Hot water tap open* → *flame on · hot water*, modulation 100 %; *No response* → *No response from the boiler*, with flow, return, modulation, flame and fault empty until the simulator answers again; *Optional readings missing* → return and modulation empty. After about 5600 requests in 35 minutes, still no receive errors;
 - the [settings backup](#settings-backup): a backup of an M5 restored on the same M5 after a factory reset (passwords entered again by hand), and on a Shelly 1 Gen3, where the settings the Shelly does not have were left out.
 
-**Not yet tested on hardware**: the OpenTherm output with a real boiler, and therefore an OpenTherm adapter on a real line; the [adapter board](hardware/opentherm-adapter-shelly1/) of this project (version 1.0: design checked, boards ordered, not yet tested).
+**Not yet tested on hardware**: the OpenTherm output with a real boiler, and therefore an OpenTherm adapter on a real line; the [adapter board](hardware/opentherm-adapter-shelly1/) of this project (version 1.0: works on the bench, not yet tested on a boiler; version 2.0 with the Grove connector: boards in production).
 
 **On the PC**, at every change (`sh tests/run_tests.sh`, `sh tests/run_ui_tests.sh`, GitHub Actions):
 - the control logic with a thermal simulation (hysteresis, auto-tune and PID in heating and cooling, fail-safe, MQTT/Ecowitt → ENV III fallback, thermal protection, LED colors and blink patterns of the Shelly LED);
@@ -567,7 +580,7 @@ GitHub Actions also builds every firmware, and the probe firmware of the Gen4, w
 ## Troubleshooting
 
 - **`the ESP-IDF 'mqtt' component is not part of this build`**: the ESPHome version excludes the MQTT component of ESP-IDF and `__init__.py` could not enable it again. Add the managed component `espressif/mqtt` under `esp32: framework:` (with the `components:` syntax of your ESPHome version) and report the version used.
-- **ENV III not found**: check wiring and pins; the `i2c` scan at start-up must show 0x44 (SHT30) and 0x70 (QMP6988).
+- **ENV III not found**: check wiring and pins (on the Shelly: adapter v2.0 fully inserted, Grove cable plugged in); the `i2c` scan at start-up must show 0x44 (SHT30) and 0x70 (QMP6988).
 - **Ecowitt: no data**: check with MQTT Explorer the exact topic and that the payload contains the chosen channel (e.g. `temp1f` for CH1). The log shows `Ecowitt data on '…' has no value for sensor '…'` if the channel is missing.
 - **Shelly: unrealistic "Device temperature"**: on the Gen3 the NTC is not calibrated; compare it, cold, with the room temperature. If the reading were far off, adjust the protection thresholds. On the Gen4 it is the chip temperature, normally about 20 °C above the room.
 - **OpenTherm "No response from the boiler"**: check the 3.3 V supply of the adapter, the crossed connections (OUT → input, IN → output) and the two wires to the OpenTherm terminals of the boiler; check in the manual that the boiler really has OpenTherm. With the pins swapped, or a different adapter, the component receives no valid answer: the log shows `opentherm` errors. The [boiler simulator](#opentherm-boiler-simulator-bench-test) separates a wiring problem of the thermostat from a problem of adapter or boiler.

@@ -243,7 +243,11 @@
       uom: e.uom != null ? e.uom : (f.uom || '')
     };
   }
-  function options(k) { var e = ents[k]; return (e && e.options && e.options.length) ? e.options : (FB_OPTIONS[k] || []); }
+  function options(k) {
+    var e = ents[k], o = (e && e.options && e.options.length) ? e.options : (FB_OPTIONS[k] || []);
+    if (k === K.source && has(K.shtT) && !envOn()) o = o.filter(function (x) { return x.indexOf('ENV III') !== 0; });
+    return o;
+  }
   function decimalsOf(step) {
     if (!step || step >= 1) return 0;
     var s = String(step);
@@ -360,7 +364,7 @@
       var v = str(key); if (v !== undefined) sel.value = v;
     }
     sel.addEventListener('change', function () { saving(st, setSelect(key, sel.value)).catch(refresh); });
-    watch([key], refresh);
+    watch(key === K.source ? [key, K.shtT] : [key], refresh);
     return field(label, help, [sel, st]);
   }
   function toggle(key, label, onChange) {
@@ -421,6 +425,14 @@
     el.classList.add('hide');
     watch(keys, function () { el.classList.toggle('hide', !(test ? test() : keys.every(has))); });
     return el;
+  }
+  // The local ENV III counts when its entities exist and it has delivered data, or when it is
+  // the selected source: on the Shelly it is optional (Grove of the OpenTherm adapter v2.0).
+  var envSeen = false;
+  function envOn() {
+    if (!has(K.shtT)) return false;
+    if (!envSeen && !isNaN(num(K.shtT))) envSeen = true;
+    return envSeen || srcKind() === 'env';
   }
   function srcKind() {  // selected temperature source: 'env' / 'mqtt' / 'ecowitt'
     var s = (str(K.source) || '').toLowerCase();
@@ -617,7 +629,7 @@
     var page = h('div', { class: 'page', id: 'page-home' });
     var banners = h('div', { class: 'banners' });
     page.appendChild(banners);
-    watch([K.fault, K.active, K.status, K.tune, K.mqStatus, K.mqEnabled, K.enabled, K.overheat, K.devT, K.shtT, K.srvOn, K.srvStatus,
+    watch([K.fault, K.active, K.status, K.tune, K.mqStatus, K.mqEnabled, K.enabled, K.overheat, K.devT, K.shtT, K.source, K.srvOn, K.srvStatus,
       K.output, K.otStatus, K.otFault, K.mode, '_conn'], function () {
       banners.innerHTML = '';
       function b(kind, icon, title, text) {
@@ -629,7 +641,7 @@
         b('fault', 'thermo', 'Overheat protection', 'The internal temperature of the device is ' + (isNaN(dt) ? 'too high' : dt.toFixed(1) + ' ' + DEG + 'C') +
           ': the relay is kept OFF until it has cooled down.');
       }
-      if (bool(K.fault)) b('fault', 'alert', 'No temperature data', has(K.shtT)
+      if (bool(K.fault)) b('fault', 'alert', 'No temperature data', envOn()
         ? 'Neither the selected source nor the local ENV III sensor is delivering data. The relay is kept OFF for safety.'
         : 'The selected MQTT / Ecowitt source is not delivering data. The relay is kept OFF for safety.');
       if ((str(K.active) || '').indexOf('fallback') >= 0) b('warn', 'sensor', 'Remote sensor timeout', 'No MQTT / Ecowitt data received in time: using the local ENV III sensor until the remote data comes back.');
@@ -999,8 +1011,8 @@
     grid.appendChild(c2);
 
     // ---- temperature source
-    var c3 = card('sensor', 'Temperature source', 'Where the room temperature comes from: the local M5Stack ENV III (SHT30 + QMP6988 on I\u00b2C, ' +
-      'not on the Shelly version), an external device publishing JSON <code>{"temperature": 21.5, "humidity": 45, "pressure": 1013.2}</code> ' +
+    var c3 = card('sensor', 'Temperature source', 'Where the room temperature comes from: the local M5Stack ENV III (SHT30 + QMP6988 on I\u00b2C; ' +
+      'on the Shelly only on the Grove connector of the OpenTherm adapter v2.0, with the Shelly powered at 12 V SELV), an external device publishing JSON <code>{"temperature": 21.5, "humidity": 45, "pressure": 1013.2}</code> ' +
       'on an MQTT topic (humidity and pressure optional), or an <b>Ecowitt</b> gateway, which sends its data directly to the thermostat ' +
       '(HTTP, no broker needed) or through MQTT. ' +
       'With a remote source selected, the local ENV III (if present) takes over when no data arrives within the timeout; ' +
@@ -1047,8 +1059,8 @@
     c3.appendChild(onlyIf(eco, [K.source, K.ecoTopic], function () { return has(K.ecoTopic) && srcKind() === 'ecowitt'; }));
     c3.appendChild(h('div', { class: 'sub-title', text: 'Calibration offsets' }));
     c3.appendChild(h('div', { class: 'fields' },
-      onlyIf(numberField(K.shtTOff, 'ENV III temperature offset'), K.shtTOff),
-      onlyIf(numberField(K.shtHOff, 'ENV III humidity offset'), K.shtHOff),
+      onlyIf(numberField(K.shtTOff, 'ENV III temperature offset'), [K.shtTOff, K.shtT, K.source], function () { return has(K.shtTOff) && envOn(); }),
+      onlyIf(numberField(K.shtHOff, 'ENV III humidity offset'), [K.shtHOff, K.shtT, K.source], function () { return has(K.shtHOff) && envOn(); }),
       numberField(K.mqTOff, 'MQTT / Ecowitt temperature offset'),
       numberField(K.mqHOff, 'MQTT / Ecowitt humidity offset')));
     c3.appendChild(h('div', { class: 'sub-title', text: 'Atmospheric pressure' }));
@@ -1056,7 +1068,7 @@
       numberField(K.alt, 'Altitude', 'Height of the installation above sea level, used to reduce an absolute pressure to sea level (not applied to the Ecowitt data).'),
       onlyIf(h('div', { class: 'note warn', html: svg('alert') + '<span>Altitude is 0 m: the sea-level switches have no effect until the altitude is set.</span>' }),
         [K.alt, K.slLocal, K.slMqtt], function () { return num(K.alt) === 0 && (bool(K.slLocal) === true || bool(K.slMqtt) === true); }),
-      onlyIf(switchField(K.slLocal, 'Sea-level pressure: ENV III', 'The QMP6988 measures the absolute (station) pressure. Enable to show it reduced to sea level, as in weather reports.'), K.slLocal),
+      onlyIf(switchField(K.slLocal, 'Sea-level pressure: ENV III', 'The QMP6988 measures the absolute (station) pressure. Enable to show it reduced to sea level, as in weather reports.'), [K.slLocal, K.shtT, K.source], function () { return has(K.slLocal) && envOn(); }),
       switchField(K.slMqtt, 'Sea-level pressure: MQTT JSON', 'Enable only if the external sensor sends the absolute pressure; leave off if it already sends the sea-level value. ' +
         'For an Ecowitt gateway use the <b>Ecowitt pressure</b> selection instead.')));
     c3.appendChild(h('div', { class: 'sub-title', text: 'Live readings (raw, before offsets and corrections)' }));
@@ -1065,7 +1077,7 @@
       onlyIf(readout([K.pres, K.presSrc], 'Pressure in use', function () {
         return fmtPres(K.pres) + '  \u00b7  ' + (str(K.presSrc) || '--');
       }, 'Value shown on the Home page, after the sea-level settings. Without pressure from the remote source the ENV III value is used.'), K.presSrc),
-      onlyIf(readout([K.shtT, K.shtH, K.qmpP], 'ENV III', function () { return fmtTemp(K.shtT) + '  \u00b7  ' + fmtHum(K.shtH) + '  \u00b7  ' + fmtPres(K.qmpP); }), K.shtT),
+      onlyIf(readout([K.shtT, K.shtH, K.qmpP], 'ENV III', function () { return fmtTemp(K.shtT) + '  \u00b7  ' + fmtHum(K.shtH) + '  \u00b7  ' + fmtPres(K.qmpP); }), [K.shtT, K.source], envOn),
       readout([K.mqT, K.mqH, K.mqP], 'MQTT JSON', function () { return fmtTemp(K.mqT) + '  \u00b7  ' + fmtHum(K.mqH) + '  \u00b7  ' + fmtPres(K.mqP); }),
       onlyIf(readout([K.ecoT, K.ecoH, K.ecoP, K.ecoPres], 'Ecowitt', function () {
         var hh = num(K.ecoH), pt = (str(K.ecoPres) || '').toLowerCase();
