@@ -67,6 +67,24 @@ NAMES = {
     "Device time": "Ora del dispositivo",
     "Autotune status": "Stato auto-tune",
     "OpenTherm status": "Stato OpenTherm",
+    "OpenTherm notice": "Avviso OpenTherm",
+    # OpenTherm guard: diagnostics and the boiler compatibility options (names as in OTGateway)
+    "Boiler maximum flow setpoint": "Mandata massima caldaia",
+    "OpenTherm requests": "Richieste OpenTherm",
+    "OpenTherm missed answers": "Risposte OpenTherm mancate",
+    "OpenTherm longest status gap": "Pausa massima stato OpenTherm",
+    "Boiler member ID": "Member ID caldaia",
+    "OpenTherm fix for Immergas boilers": "OpenTherm fix per caldaie Immergas",
+    "OpenTherm summer winter mode": "OpenTherm modalita estate inverno",
+    "OpenTherm heating state as summer winter mode": "OpenTherm stato riscaldamento come estate inverno",
+    "OpenTherm DHW blocking": "OpenTherm bloccare ACS",
+    "OpenTherm CH2 always enabled": "OpenTherm CH2 sempre abilitato",
+    "OpenTherm duplicate heating to CH2": "OpenTherm riproduci riscaldamento su CH2",
+    "OpenTherm sync max heating temp": "OpenTherm sincronizza temp max riscaldamento",
+    "OpenTherm master member ID": "OpenTherm master member ID",
+    "OpenTherm master flags": "OpenTherm master flags",
+    "OpenTherm max modulation level": "OpenTherm max livello modulazione",
+    "OpenTherm circuit disabling action": "OpenTherm azione di disattivazione circuito",
     "Firmware version": "Versione firmware",
     "MQTT status": "Stato MQTT",
     "MQTT active prefix": "Prefisso MQTT attivo",
@@ -199,6 +217,10 @@ OPTIONS = {
     "TLS (CA bundle)": "TLS (bundle CA)",
     "TLS (custom CA)": "TLS (CA personalizzata)",
     "TLS (insecure)": "TLS (non sicuro)",
+    # "Circuit disabling action" (as in the Italian version of OTGateway)
+    "Disable circuit only": "Disattiva solo il circuito",
+    "Set the target temperature to 0": "Imposta la temperatura desiderata a 0",
+    "Disable circuit and set the target temperature to 0": "Disattiva il circuito e imposta la temperatura desiderata a 0",
 }
 
 # ------------------------------------------------------ C++ texts (exact) --
@@ -305,6 +327,14 @@ CPP = {
     "Connected, flame on": "Collegata, fiamma accesa",
     "Connected, flame off": "Collegata, fiamma spenta",
     "OpenTherm only heats": "OpenTherm solo in riscaldamento",
+    # OpenTherm notice (tstat::ot_notice)
+    "The boiler does not accept the flow setpoint 0 °C: the heating is disabled instead.":
+        "La caldaia non accetta il setpoint di mandata 0 °C: al suo posto il riscaldamento viene disabilitato.",
+    "The boiler rejects the flow setpoint %.1f °C.": "La caldaia rifiuta il setpoint di mandata %.1f °C.",
+    "The boiler accepts %.1f °C instead of %.1f °C.": "La caldaia accetta %.1f °C invece di %.1f °C.",
+    "Boiler maximum %.0f °C, below the flow temperature maximum (%.0f °C).":
+        "Massimo della caldaia %.0f °C, sotto la temperatura mandata massima (%.0f °C).",
+    "No answer to Data-ID %.40s: left out for 10 minutes.": "Nessuna risposta al Data-ID %.40s: escluso per 10 minuti.",
 }
 
 # exact code fragments of the C++ headers (context-dependent texts)
@@ -847,6 +877,69 @@ UI = {
     "Settings": "Impostazioni",
     "Smart Thermostat \\u00b7 ESPHome": "Termostato Smart \\u00b7 ESPHome",
     "Thermostat": "Termostato",
+    # OpenTherm guard: notice, link counters, boiler compatibility (labels as in OTGateway)
+    "OpenTherm notice": "Avviso OpenTherm",
+    "Boiler maximum": "Massimo caldaia",
+    "Maximum flow setpoint set on the boiler (OpenTherm ID 57): above it the boiler does not heat the water, whatever the thermostat asks.":
+        "Mandata massima impostata sulla caldaia (OpenTherm ID 57): oltre questa la caldaia non scalda l'acqua, qualunque cosa chieda il termostato.",
+    "Notice": "Avviso",
+    "What the boiler does differently from what the thermostat asks.": "Cosa fa la caldaia di diverso da quello che chiede il termostato.",
+    "Link": "Collegamento",
+    " sent \\u00b7 ": " inviate \\u00b7 ",
+    " missed \\u00b7 ": " mancate \\u00b7 ",
+    "Requests sent since the last restart, how many got no answer, and the longest gap between two status answers ":
+        "Richieste inviate dall'ultimo riavvio, quante sono rimaste senza risposta e la pausa pi\u00f9 lunga tra due risposte di stato ",
+    "in the last minutes. A gap well above 1 s, or answers that keep missing, are worth a report.":
+        "negli ultimi minuti. Una pausa ben oltre 1 s, o risposte che continuano a mancare, meritano una segnalazione.",
+    "Boiler compatibility (OTGateway options)": "Compatibilit\u00e0 caldaia (opzioni OTGateway)",
+    "Same names and meanings as in the OTGateway project, so that the settings ":
+        "Stessi nomi e significati del progetto OTGateway, cos\u00ec le impostazioni ",
+    "its users found for each boiler can be copied here; the README lists them by make and model. All off by default: ":
+        "trovate dai suoi utenti per ogni caldaia si possono copiare qui; il README le elenca per marca e modello. Tutte spente di serie: ",
+    "change them only if the boiler needs it.": "cambiale solo se la caldaia ne ha bisogno.",
+    "Circuit disabling action": "Azione di disattivazione dei circuiti",
+    "What the boiler receives when the heating stops. ": "Cosa riceve la caldaia quando il riscaldamento si ferma. ",
+    "<b>Disable circuit and set the target temperature to 0</b>: the usual way. <b>Set the target temperature to 0</b>: the ":
+        "<b>Disattiva il circuito e imposta la temperatura desiderata a 0</b>: il modo abituale. <b>Imposta la temperatura desiderata a 0</b>: il ",
+    "heating stays enabled and the burner stops on the setpoint, for boilers that stop the pump at once when the heating ":
+        "riscaldamento resta abilitato e il bruciatore si ferma sul setpoint, per le caldaie che fermano subito la pompa quando il riscaldamento ",
+    "is disabled (if the boiler refuses the 0, the heating is disabled anyway). <b>Disable circuit only</b>: the last flow ":
+        "viene disabilitato (se la caldaia rifiuta lo 0, il riscaldamento viene comunque disabilitato). <b>Disattiva solo il circuito</b>: resta l'ultimo ",
+    "setpoint stays.": "setpoint di mandata.",
+    "Fix for Immergas boilers": "Fix per caldaie Immergas",
+    "0xCA in the low byte of the status request, as some Immergas boilers want.":
+        "0xCA nel byte basso della richiesta di stato, come vogliono alcune caldaie Immergas.",
+    "Summer/winter mode": "Modalit\u00e0 estate/inverno",
+    "Summer/winter flag of the status request (bit 5) always on.": "Flag estate/inverno della richiesta di stato (bit 5) sempre acceso.",
+    "Heating state as summer/winter mode": "Stato di riscaldamento come modalit\u00e0 estate/inverno",
+    "The flag follows the heating: on while the heating is off ": "Il flag segue il riscaldamento: acceso mentre il riscaldamento \u00e8 spento ",
+    "(with <b>Summer/winter mode</b> also on: on while heating).": "(con anche <b>Modalit\u00e0 estate/inverno</b>: acceso mentre riscalda).",
+    "DHW blocking": "Bloccare ACS",
+    "Hot water blocking flag of the status request (bit 6).": "Flag di blocco dell'acqua calda della richiesta di stato (bit 6).",
+    "CH2 always enabled": "CH2 sempre abilitato",
+    "Second heating circuit always enabled (bit 4 of the status request).":
+        "Secondo circuito di riscaldamento sempre abilitato (bit 4 della richiesta di stato).",
+    "Duplicate heating to CH2": "Riproduci riscaldamento su CH2",
+    "The second circuit gets the same heat request and flow setpoint ":
+        "Il secondo circuito riceve la stessa richiesta di calore e lo stesso setpoint di mandata ",
+    "(OpenTherm ID 8), for boilers that heat on it.": "(OpenTherm ID 8), per le caldaie che riscaldano su quel circuito.",
+    "Sync max heating temp with target temp": "Sincronizza la temperatura massima di riscaldamento con la temperatura target",
+    "The maximum flow setpoint of the boiler (ID 57) is written ": "La mandata massima della caldaia (ID 57) viene scritta ",
+    "equal to the flow setpoint. The boiler may keep it in its memory: only if it needs it.":
+        "uguale al setpoint di mandata. La caldaia pu\u00f2 conservarla nella sua memoria: solo se ne ha bisogno.",
+    "Master member ID": "Master member ID",
+    "MemberID code sent to the boiler (OpenTherm ID 2). <b>0</b> = not sent.":
+        "Codice MemberID inviato alla caldaia (OpenTherm ID 2). <b>0</b> = non inviato.",
+    "Master flags": "Master flags",
+    "Flags sent with the Master member ID. <b>0</b> = those reported by the boiler.":
+        "Flag inviati con il Master member ID. <b>0</b> = quelli comunicati dalla caldaia.",
+    "Boiler member ID": "Member ID caldaia",
+    "Reported by the boiler (OpenTherm ID 3). OTGateway sends this code back when its Master member ID is 0.":
+        "Comunicato dalla caldaia (OpenTherm ID 3). OTGateway rimanda questo codice quando il suo Master member ID \u00e8 0.",
+    "Max modulation level": "Max livello modulazione",
+    "Highest burner power the boiler may use, in % (OpenTherm ID 14). ":
+        "Potenza massima del bruciatore che la caldaia pu\u00f2 usare, in % (OpenTherm ID 14). ",
+    "<b>0</b> = not sent: the boiler keeps its own setting.": "<b>0</b> = non inviato: la caldaia mantiene la propria impostazione.",
 }
 
 # exact code fragments of www/app.js (texts that depend on the context)
@@ -911,6 +1004,10 @@ MOCK = {
     "flow 44.5": "mandata 44.5",
     "LED red": "LED rosso",
     "LED blinking once per second": "LED che lampeggia una volta al secondo",
+    "1234 sent": "1234 inviate",
+    "3 missed": "3 mancate",
+    "The boiler accepts 50.0 °C instead of 60.0 °C.": "La caldaia accetta 50.0 °C invece di 60.0 °C.",
+    "accepts 50.0": "accetta 50.0",
 }
 # texts of the C++ tests
 CPP_TEST = {
@@ -956,6 +1053,8 @@ TEST_PY_FRAGMENTS = {
         ('check(any("maximum" in urllib.parse.unquote(l["path"]).lower() and "flow" in urllib.parse.unquote(l["path"]).lower()',
          'check(any("massima" in urllib.parse.unquote(l["path"]).lower() and "mandata" in urllib.parse.unquote(l["path"]).lower()'),
         ('check("flame on" in ot and "heating" in ot,', 'check("flame on" in ot and "riscaldamento" in ot,'),
+        ('check(any("heating_state" in urllib.parse.unquote(l["path"]).lower()', 'check(any("stato_riscaldamento" in urllib.parse.unquote(l["path"]).lower()'),
+        ('check(any("modulation" in urllib.parse.unquote(l["path"]).lower()', 'check(any("modulazione" in urllib.parse.unquote(l["path"]).lower()'),
     ],
 }
 TEST_CPP_FRAGMENTS = {}

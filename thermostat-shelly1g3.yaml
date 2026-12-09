@@ -71,7 +71,7 @@ esphome:
   comment: "Thermostat Shelly 1 Gen3 - MQTT / Ecowitt / ENV III sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-shelly1g3"
-    version: "1.12.0"
+    version: "1.13.0"
   on_boot:
     - priority: 600
       then:
@@ -80,6 +80,7 @@ esphome:
         - lambda: |-
             tstat::controller().begin(millis());
             id(ot_flow_setpoint).publish_state(0);  // OpenTherm: heating off until the first control step
+            id(ot_max_mod_input).publish_state(100);  // ID 14: the value sent is set by tstat::OtGuard
             #ifdef ESPHOME_PROJECT_VERSION
             id(fw_project_version).publish_state(ESPHOME_PROJECT_VERSION);  // esphome: project: version
             #endif
@@ -126,20 +127,58 @@ opentherm:
       pullup: true                 # without an adapter the input does not float
   out_pin: ${opentherm_out_pin}
   t_set: ot_flow_setpoint          # flow setpoint computed by the thermostat
+  t_set_ch2: ot_flow_setpoint      # ID 8, sent only with "OpenTherm duplicate heating to CH2"
+  max_rel_mod_level: ot_max_mod_input  # ID 14, sent only when "OpenTherm max modulation level" is set
   ch_enable: true                  # gated by the switch ot_ch_enable and by setpoint 0
   dhw_enable: true                 # hot water of combi boilers stays with the boiler
+  # Every request and every answer pass through tstat::OtGuard: a Data-ID the
+  # boiler never answers no longer stops the cycle of the hub (it moves on only
+  # after an answer), and the boiler compatibility options of the settings are
+  # applied to the status request (README, "Boiler compatibility").
+  before_send:
+    - lambda: |-
+        tstat::OtOptions o;
+        o.immergas = id(ot_immergas).state;
+        o.summer = id(ot_summer).state;
+        o.summer_from_heating = id(ot_summer_heating).state;
+        o.dhw_block = id(ot_dhw_block).state;
+        o.ch2_always = id(ot_ch2_always).state;
+        o.ch2_heating = id(ot_ch2_heating).state;
+        o.sync_max = id(ot_sync_max).state;
+        o.disabling = (uint8_t) id(ot_disabling).active_index().value_or(tstat::OT_DISABLE_AND_ZERO);
+        o.driven = id(ot_driven);
+        const float mid = id(ot_member_id).state, mfl = id(ot_master_flags).state, mm = id(ot_max_modulation).state;
+        o.member_id = std::isnan(mid) ? 0 : (uint8_t) tstat::clampv(mid, 0.0f, 255.0f);
+        o.master_flags = std::isnan(mfl) ? 0 : (uint8_t) tstat::clampv(mfl, 0.0f, 255.0f);
+        o.max_modulation = std::isnan(mm) ? 0.0f : mm;
+        tstat::ot_guard().before_send(x.type, x.id, x.valueHB, x.valueLB, millis(), o);
   before_process_response:
     - lambda: |-
         id(ot_last_rx) = millis() | 1;
+        tstat::ot_guard().on_response(x.type, x.id, x.valueHB, x.valueLB, millis());
         // A reading the boiler does not support comes back as Unknown-DataId (7) or
         // Data-Invalid (6) with a meaningless value: the hub does not check the type,
-        // so the id is moved to 255 (no handler) and the sensor is emptied.
-        if (x.id != 0 && (x.type == 6 || x.type == 7)) {
+        // so the id is moved to 255 (no handler) and the sensor is emptied.  The same
+        // for a flow temperature of 0 degC or less (a boiler without that sensor).
+        const bool no_value = x.type == 6 || x.type == 7 ||
+                              (x.id == 25 && x.type == 4 && tstat::ot_f88(x.valueHB, x.valueLB) <= 0.0f);
+        if (x.id != 0 && no_value) {
           sensor::Sensor *s = x.id == 25 ? id(ot_boiler_temperature) : x.id == 28 ? id(ot_boiler_return)
-                            : x.id == 17 ? id(ot_modulation) : nullptr;
+                            : x.id == 17 ? id(ot_modulation) : x.id == 57 ? id(ot_max_ch_setpoint) : nullptr;
           if (s != nullptr && !std::isnan(s->state)) s->publish_state(NAN);
           x.id = 255;
         }
+        // ID 57 written by "OpenTherm sync max heating temp": its echo is not the boiler's maximum
+        if (x.id == 57 && x.type == 5) x.id = 255;
+        // modulation with the flame off: 0 (some boilers keep reporting the last value)
+        if (x.id == 17 && x.type == 4 && id(ot_flame).has_state() && !id(ot_flame).state) x.valueHB = x.valueLB = 0;
+
+# Settings are saved to flash only when they change, gathered every 10 minutes
+# (ESPHome's default: 1 minute) to spare the flash; a restart, an update or a
+# factory reset from the device saves them at once.  Only a power cut within 10
+# minutes of a change loses it.  Logs never go to flash.
+preferences:
+  flash_write_interval: 10min
 
 logger:
   level: DEBUG
@@ -234,6 +273,9 @@ globals:
   - id: ot_last_rx                 # millis() of the last OpenTherm response (0 = none)
     type: uint32_t
     initial_value: "0"
+  - id: ot_driven                  # the thermostat drives the boiler over OpenTherm (tstat::OtOptions)
+    type: bool
+    initial_value: "false"
   - id: reset_hold_start
     type: uint32_t
     initial_value: "0"
@@ -285,6 +327,59 @@ sensor:
     rel_mod_level:
       id: ot_modulation
       name: "Boiler modulation"
+    max_t_set:                     # ID 57: its own limit, compared with "Flow temperature maximum"
+      id: ot_max_ch_setpoint
+      name: "Boiler maximum flow setpoint"
+      entity_category: diagnostic
+
+  - platform: template
+    id: ot_max_mod_input           # value of ID 14 for the hub; tstat::OtGuard writes the real one
+    internal: true
+    update_interval: never
+
+  # OpenTherm link counters and the boiler's MemberID (tstat::OtGuard), for the
+  # reports of boilers that misbehave.  Never saved to flash, published at most
+  # once a minute and only when changed; disabled by default in Home Assistant,
+  # so that its recorder does not write them (the web UI always shows them).
+  - platform: template
+    id: ot_requests
+    name: "OpenTherm requests"
+    icon: mdi:swap-horizontal
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    disabled_by_default: true
+    update_interval: never
+
+  - platform: template
+    id: ot_missed
+    name: "OpenTherm missed answers"
+    icon: mdi:message-alert-outline
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    disabled_by_default: true
+    update_interval: never
+
+  - platform: template
+    id: ot_status_gap
+    name: "OpenTherm longest status gap"
+    icon: mdi:timer-sand
+    unit_of_measurement: "s"
+    state_class: measurement
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    disabled_by_default: true
+    update_interval: never
+
+  - platform: template
+    id: ot_boiler_member
+    name: "Boiler member ID"
+    icon: mdi:identifier
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    disabled_by_default: true
+    update_interval: never
 
   # ---- optional ENV III on the Grove of the OpenTherm adapter v2.0 (12 V SELV only)
   - platform: sht3xd
@@ -581,6 +676,13 @@ text_sensor:
     update_interval: never
 
   - platform: template
+    id: ot_notice                  # what the boiler does differently from what it is asked (tstat::ot_notice)
+    name: "OpenTherm notice"
+    icon: mdi:message-alert-outline
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
     id: status_text
     name: "Status"
     icon: mdi:thermostat
@@ -708,6 +810,93 @@ switch:
       name: "OpenTherm heating enable"
       internal: true
       restore_mode: ALWAYS_OFF
+
+  # ---- OpenTherm boiler compatibility (README, "Boiler compatibility"): names
+  # and meanings of the OTGateway project, so that its list of boilers can be
+  # followed as it is; all off by default (tstat::OtOptions)
+  - platform: template
+    id: ot_immergas            # status low byte 0xCA
+    name: "OpenTherm fix for Immergas boilers"
+    icon: mdi:water-boiler
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_summer              # status bit 5
+    name: "OpenTherm summer winter mode"
+    icon: mdi:weather-sunny
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_summer_heating      # bit 5 = (heating enabled == summer/winter mode)
+    name: "OpenTherm heating state as summer winter mode"
+    icon: mdi:weather-sunny-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_dhw_block           # status bit 6
+    name: "OpenTherm DHW blocking"
+    icon: mdi:water-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_ch2_always          # status bit 4
+    name: "OpenTherm CH2 always enabled"
+    icon: mdi:numeric-2-circle-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_ch2_heating         # bit 4 with the heating, flow setpoint also on ID 8
+    name: "OpenTherm duplicate heating to CH2"
+    icon: mdi:content-duplicate
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_sync_max            # ID 57 = flow setpoint
+    name: "OpenTherm sync max heating temp"
+    icon: mdi:thermometer-chevron-up
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: config_changed
+    on_turn_off:
+      - script.execute: config_changed
 
   - platform: template
     id: thermostat_enabled
@@ -856,6 +1045,55 @@ number:
     initial_value: 60
     min_value: 20
     max_value: 90
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  # OpenTherm boiler compatibility: master MemberID and flags (ID 2; member 0 =
+  # ID 2 not sent, flags 0 = those of the boiler) and maximum modulation (ID 14,
+  # 0 = not sent)
+  - platform: template
+    id: ot_member_id
+    name: "OpenTherm master member ID"
+    icon: mdi:identifier
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 255
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_master_flags
+    name: "OpenTherm master flags"
+    icon: mdi:flag-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 255
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
+  - platform: template
+    id: ot_max_modulation
+    name: "OpenTherm max modulation level"
+    icon: mdi:percent
+    unit_of_measurement: "%"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 100
     step: 1
     mode: box
     on_value:
@@ -1306,6 +1544,23 @@ select:
           if ((int) i == tstat::OUT_OPENTHERM && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
             id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
       - script.execute: state_changed
+
+  # OpenTherm boiler compatibility: how the heating is switched off, as the
+  # "Circuit disabling action" of OTGateway (tstat::OtDisabling)
+  - platform: template
+    id: ot_disabling
+    name: "OpenTherm circuit disabling action"
+    icon: mdi:radiator-off
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:                       # order matters (tstat::OtDisabling)
+      - "Disable circuit only"
+      - "Set the target temperature to 0"
+      - "Disable circuit and set the target temperature to 0"
+    initial_option: "Disable circuit and set the target temperature to 0"
+    on_value:
+      - script.execute: config_changed
 
   - platform: template
     id: temperature_source
@@ -2045,6 +2300,8 @@ script:
               .num("boiler_modulation", id(ot_modulation).state, 0)
               .opt_bool("boiler_flame", id(ot_flame).has_state(), id(ot_flame).state)
               .opt_bool("boiler_fault", id(ot_fault).has_state(), id(ot_fault).state)
+              .num("boiler_max_setpoint", id(ot_max_ch_setpoint).state, 0)
+              .str("opentherm_notice", id(ot_notice).state)
               .num("device_temperature", id(device_temperature).state, 1)
               .boolean("overheat", id(overheat_active))
               .boolean("switch_input", id(switch_input).state)
@@ -2078,7 +2335,9 @@ script:
               .num("boiler_return", id(ot_boiler_return).state, 1)
               .num("boiler_modulation", id(ot_modulation).state, 0)
               .opt_bool("boiler_flame", id(ot_flame).has_state(), id(ot_flame).state)
-              .opt_bool("boiler_fault", id(ot_fault).has_state(), id(ot_fault).state).done());
+              .opt_bool("boiler_fault", id(ot_fault).has_state(), id(ot_fault).state)
+              .num("boiler_max_setpoint", id(ot_max_ch_setpoint).state, 0)
+              .str("opentherm_notice", id(ot_notice).state).done());
 
   # <prefix>/config (JSON, retained) - every parameter except the password
   - id: publish_config
@@ -2101,6 +2360,17 @@ script:
               .str("output", tstat::output_key((int) id(output_route).active_index().value_or(tstat::OUT_BOTH)))
               .num("flow_min", id(flow_temp_min).state, 0)
               .num("flow_max", id(flow_temp_max).state, 0)
+              .boolean("ot_immergas_fix", id(ot_immergas).state)
+              .boolean("ot_summer_winter_mode", id(ot_summer).state)
+              .boolean("ot_heating_state_as_summer_winter", id(ot_summer_heating).state)
+              .boolean("ot_dhw_blocking", id(ot_dhw_block).state)
+              .boolean("ot_ch2_always_enabled", id(ot_ch2_always).state)
+              .boolean("ot_duplicate_heating_to_ch2", id(ot_ch2_heating).state)
+              .boolean("ot_sync_max_temp", id(ot_sync_max).state)
+              .str("ot_disabling_action", tstat::ot_disabling_key(id(ot_disabling).active_index().value_or(tstat::OT_DISABLE_AND_ZERO)))
+              .num("ot_member_id", id(ot_member_id).state, 0)
+              .num("ot_master_flags", id(ot_master_flags).state, 0)
+              .num("ot_max_modulation", id(ot_max_modulation).state, 0)
               .boolean("enabled", id(thermostat_enabled).state)
               .str("mode", id(operating_mode).active_index().value_or(0) == 1 ? "cool" : "heat")
               .str("algorithm", id(control_algorithm).active_index().value_or(0) == 1 ? "pid" : "hysteresis")
@@ -2339,6 +2609,43 @@ interval:
                 if (b->has_state()) b->invalidate_state();
             }
           }
+          // ---- OpenTherm guard (tstat::OtGuard): readings the boiler does not answer,
+          // notice, link counters; "driven" enables the compatibility options that
+          // keep the heating enabled
+          id(ot_driven) = s.analog && !id(ota_in_progress) && !id(factory_reset_pending) && !s.inhibit;
+          {
+            auto &g = tstat::ot_guard();
+            const uint8_t left_ids[] = {25, 28, 17, 57};
+            sensor::Sensor *left_vals[] = {id(ot_boiler_temperature), id(ot_boiler_return), id(ot_modulation), id(ot_max_ch_setpoint)};
+            for (int k = 0; k < 4; k++)
+              if (g.left_out(left_ids[k], now) && !std::isnan(left_vals[k]->state)) left_vals[k]->publish_state(NAN);
+            if (id(ot_sync_max).state && !std::isnan(id(ot_max_ch_setpoint).state))
+              id(ot_max_ch_setpoint).publish_state(NAN);  // written, not read: the boiler's maximum is unknown
+            // diagnostics: RAM only (nothing goes to flash), once a minute, only when changed
+            static uint32_t last_diag = 0;
+            if (last_diag == 0 || now - last_diag >= 60000) {
+              last_diag = now | 1;
+              const std::string n = s.analog ? tstat::ot_notice(g, now, id(flow_temp_max).state) : std::string();
+              if (!id(ot_notice).has_state() || id(ot_notice).state != n) id(ot_notice).publish_state(n);
+              auto changed = [](sensor::Sensor *sn, float v) {
+                if (!sn->has_state() || std::isnan(sn->state) != std::isnan(v) || (!std::isnan(v) && std::fabs(sn->state - v) > 0.05f))
+                  sn->publish_state(v);
+              };
+              changed(id(ot_requests), (float) g.sent());
+              changed(id(ot_missed), (float) g.missed());
+              changed(id(ot_status_gap), g.status_gap_ms(now) / 1000.0f);
+              changed(id(ot_boiler_member), g.boiler_member_id() < 0 ? NAN : (float) g.boiler_member_id());
+            }
+            // after a timer error the hub stops for good: restart, so that the boiler
+            // is driven again (it never happens while requests go out, with or without
+            // an answer)
+            static bool restarting = false;
+            if (s.analog && !restarting && now > 300000 && g.stalled(now, 120000)) {
+              restarting = true;
+              ESP_LOGE("tstat", "OpenTherm: no request sent to the boiler for 2 minutes, restarting");
+              id(restart_btn).press();
+            }
+          }
           if (!id(relay_state).has_state() || id(relay_state).state != phys)
             id(relay_state).publish_state(phys);
           if (!id(output_active).has_state() || id(output_active).state != ctl.relay())
@@ -2568,6 +2875,17 @@ interval:
             else if (key == "setpoint_max" || key == "setpoint_maximum") ok = set_number(id(setpoint_limit), val);
             else if (key == "flow_min") ok = set_number(id(flow_temp_min), val);
             else if (key == "flow_max") ok = set_number(id(flow_temp_max), val);
+            else if (key == "ot_immergas_fix") ok = set_switch(id(ot_immergas), val);
+            else if (key == "ot_summer_winter_mode") ok = set_switch(id(ot_summer), val);
+            else if (key == "ot_heating_state_as_summer_winter") ok = set_switch(id(ot_summer_heating), val);
+            else if (key == "ot_dhw_blocking") ok = set_switch(id(ot_dhw_block), val);
+            else if (key == "ot_ch2_always_enabled") ok = set_switch(id(ot_ch2_always), val);
+            else if (key == "ot_duplicate_heating_to_ch2") ok = set_switch(id(ot_ch2_heating), val);
+            else if (key == "ot_sync_max_temp") ok = set_switch(id(ot_sync_max), val);
+            else if (key == "ot_disabling_action") ok = set_select(id(ot_disabling), val, {{"disable", 0}, {"zero_setpoint", 1}, {"disable_and_zero", 2}});
+            else if (key == "ot_member_id") ok = set_number(id(ot_member_id), val);
+            else if (key == "ot_master_flags") ok = set_number(id(ot_master_flags), val);
+            else if (key == "ot_max_modulation") ok = set_number(id(ot_max_modulation), val);
             else if (key == "algorithm") ok = set_select(id(control_algorithm), val, {{"hysteresis", 0}, {"hyst", 0}, {"pid", 1}});
             else if (key == "hysteresis") ok = set_number(id(hysteresis), val);
             else if (key == "kp") ok = set_number(id(pid_kp), val);

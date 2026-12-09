@@ -857,6 +857,348 @@ inline const char *ot_link_text(OtLink l, bool flame) {
   }
 }
 
+// ---------------------------------------------------- OpenTherm: guard ----
+// Every request to the boiler passes through OtGuard::before_send() (the
+// opentherm "before_send" automation) and every answer through on_response()
+// ("before_process_response").
+//
+// ESPHome's OpenTherm hub goes on to the next message of its cycle only after
+// a valid answer.  A boiler that never answers one Data-ID (instead of the
+// Unknown-DataId the specification asks for) would hold the whole cycle on
+// that message: status and flow setpoint would stop reaching the boiler.
+// OtGuard sees the same request coming back without an answer and, from the
+// third attempt, sends a status read in its place: the boiler answers it and
+// the hub goes on.  A reading skipped three times running is left out for 10
+// minutes; the status and the flow setpoint are never left out.
+//
+// It also applies the boiler compatibility options (Settings -> OpenTherm
+// boiler).  Their names and meanings are those of the OTGateway project
+// (github.com/Laxilef/OTGateway), so that its list of boilers can be followed
+// as it is; this code is written from scratch (OTGateway is GPL-3.0).
+inline float ot_f88(uint8_t hb, uint8_t lb) {
+  return (float) (int16_t) (uint16_t) ((uint16_t) hb << 8 | lb) / 256.0f;
+}
+inline void ot_set_f88(float v, uint8_t &hb, uint8_t &lb) {
+  const long r = std::lround(clampv(v, -128.0f, 127.99f) * 256.0f);
+  const uint16_t u = (uint16_t) (int16_t) r;
+  hb = (uint8_t) (u >> 8);
+  lb = (uint8_t) (u & 0xFF);
+}
+
+// OpenTherm message types and the status flags used here
+enum OtMsgType : uint8_t { OT_READ_DATA = 0, OT_WRITE_DATA = 1, OT_READ_ACK = 4, OT_WRITE_ACK = 5, OT_DATA_INVALID = 6, OT_UNKNOWN_DATAID = 7 };
+static constexpr uint8_t OT_STATUS_CH_ENABLE = 0x01, OT_STATUS_DHW_ENABLE = 0x02, OT_STATUS_CH2_ENABLE = 0x10, OT_STATUS_SUMMER = 0x20,
+                         OT_STATUS_DHW_BLOCK = 0x40, OT_IMMERGAS_LB = 0xCA;
+
+// "Circuit disabling action": how the heating is switched off (order of the select)
+enum OtDisabling : uint8_t { OT_DISABLE_ONLY = 0, OT_ZERO_SETPOINT, OT_DISABLE_AND_ZERO };
+enum OtSetpointCheck : uint8_t { OT_SP_UNKNOWN = 0, OT_SP_OK, OT_SP_LIMITED, OT_SP_REJECTED };
+
+struct OtOptions {
+  bool immergas = false;             // "Fix for Immergas boilers": status low byte 0xCA
+  bool summer = false;               // "Summer/winter mode": status bit 5
+  bool summer_from_heating = false;  // "Heating state as summer/winter mode": bit 5 = (heating enabled == summer)
+  bool dhw_block = false;            // "DHW blocking": status bit 6
+  bool ch2_always = false;           // "CH2 always enabled": status bit 4
+  bool ch2_heating = false;          // "Duplicate heating to CH2": bit 4 with the heating, flow setpoint also on ID 8
+  bool sync_max = false;             // "Sync max heating temp with target temp": ID 57 = flow setpoint
+  uint8_t disabling = OT_DISABLE_AND_ZERO;  // "Circuit disabling action"
+  bool driven = false;               // the thermostat drives the boiler (OpenTherm output, no update, no protection)
+  uint8_t member_id = 0;             // "Master member ID" (ID 2 low byte); 0 = ID 2 not sent
+  uint8_t master_flags = 0;          // "Master flags" (ID 2 high byte); 0 = those the boiler reports (ID 3)
+  float max_modulation = 0.0f;       // "Max modulation level" (ID 14) in %; 0 = not sent
+};
+
+class OtGuard {
+ public:
+  static constexpr uint8_t RETRIES = 2;              // attempts of a request before the status read takes its place
+  static constexpr uint8_t SKIPS_TO_LEAVE_OUT = 3;   // skips in a row before a reading is left out
+  static constexpr uint32_t LEAVE_OUT_MS = 600000;   // 10 min, then it is asked again
+  static constexpr uint32_t REINIT_MS = 1800000;     // slave configuration (ID 3) and ID 2 again every 30 min
+  static constexpr uint32_t RETRY_MS = 60000;        // ... or after 1 min without an answer
+  static constexpr uint32_t LINK_LOST_MS = 30000;    // status gap after which they are sent again
+  static constexpr uint32_t GAP_WINDOW_MS = 60000;
+
+  // opentherm before_send: may change the request in place
+  void before_send(uint8_t &type, uint8_t &id, uint8_t &hb, uint8_t &lb, uint32_t now, const OtOptions &o) {
+    const bool answered = rx_ != rx_at_send_;
+    if (sent_ > 0 && !answered) missed_++;
+    const uint8_t want = id;  // what the hub asks for: it asks again until it gets an answer
+    if (sent_ > 0 && !answered && want == want_) {
+      if (sub_ == SUB_NONE) attempts_++;  // our own request unanswered: the boiler is silent, not this Data-ID
+    } else {
+      attempts_ = 0;
+    }
+    uint8_t sub = SUB_NONE;
+    if (want == 0) {
+      status_options_(hb, lb, o);
+      status_hb_ = hb;
+      status_lb_ = lb;
+      have_status_ = true;
+    } else if (left_out(want, now)) {
+      sub = SUB_STATUS;
+    } else if (attempts_ >= RETRIES) {
+      sub = SUB_STATUS;
+      attempts_ = 0;
+      if (want != 1 && ++skips_[want] >= SKIPS_TO_LEAVE_OUT) {
+        skips_[want] = 0;
+        until_[want] = (now + LEAVE_OUT_MS) | 1;
+      }
+    } else if (want == 1) {
+      flow_setpoint_(hb, lb, o);
+      req_setpoint_ = ot_f88(hb, lb);
+    } else if (want == 8) {
+      if (o.ch2_heating) flow_setpoint_(hb, lb, o);  // the same flow setpoint on the second circuit
+      else sub = SUB_STATUS;                          // not duplicated: CH2 setpoint not sent
+    } else if (want == 14) {
+      if (o.max_modulation > 0.0f) ot_set_f88(clampv(o.max_modulation, 0.0f, 100.0f), hb, lb);
+      else sub = SUB_STATUS;  // not set: the boiler keeps its own
+    } else if (want == 57 && o.sync_max && req_setpoint_ > 0.0f) {
+      type = OT_WRITE_DATA;  // maximum flow setpoint = flow setpoint
+      ot_set_f88(req_setpoint_, hb, lb);
+    }
+    // the hub has no slot for ID 3 and ID 2: they take the place of a reading
+    const bool slot = (sub == SUB_NONE && optional_read_(want, type)) || (want != 0 && left_out(want, now));
+    if (slot && slave_due_(now)) {
+      sub = SUB_SLAVE;
+      slave_try_ = now | 1;
+      type = OT_READ_DATA;
+      id = 3;
+      hb = lb = 0;
+    } else if (slot && member_due_(now, o)) {
+      sub = SUB_MEMBER;
+      member_try_ = now | 1;
+      member_ok_ = false;
+      member_sent_ = member_data_(o);
+      type = OT_WRITE_DATA;
+      id = 2;
+      hb = member_sent_ >> 8;
+      lb = member_sent_ & 0xFF;
+    } else if (sub == SUB_STATUS) {
+      type = OT_READ_DATA;
+      id = 0;
+      if (have_status_) {
+        hb = status_hb_;
+        lb = status_lb_;
+      } else {
+        // no status from the hub yet (the order of its cycle is not fixed): the
+        // one it sends at boot, heating disabled and hot water enabled
+        hb = OT_STATUS_DHW_ENABLE;
+        lb = 0;
+        status_options_(hb, lb, o);
+      }
+    }
+    want_ = want;
+    sub_ = sub;
+    rx_at_send_ = rx_;
+    sent_++;
+    last_send_ = now | 1;
+  }
+
+  // opentherm before_process_response: a valid frame from the boiler
+  void on_response(uint8_t type, uint8_t id, uint8_t hb, uint8_t lb, uint32_t now) {
+    rx_++;
+    const bool own = sub_ == SUB_NONE && id == want_;  // the answer to the hub's own request
+    if (own) skips_[id] = 0;
+    switch (id) {
+      case 0:
+        if (type != OT_READ_ACK) break;
+        if (last_status_rx_ != 0) {
+          const uint32_t gap = now - last_status_rx_;
+          if (gap >= LINK_LOST_MS) slave_try_ = member_try_ = slave_at_ = 0;  // link back: configuration again
+          roll_(now);
+          if (gap > win_max_) win_max_ = gap;
+        }
+        last_status_rx_ = now | 1;
+        break;
+      case 1: {
+        if (!own || (type != OT_WRITE_ACK && type != OT_DATA_INVALID && type != OT_UNKNOWN_DATAID)) break;
+        accepted_ = type == OT_WRITE_ACK ? ot_f88(hb, lb) : NAN;
+        const bool kept = type == OT_WRITE_ACK && std::fabs(accepted_ - req_setpoint_) <= 0.3f;
+        if (req_setpoint_ > 0.0f) {
+          sp_check_ = kept ? OT_SP_OK : (type == OT_WRITE_ACK ? OT_SP_LIMITED : OT_SP_REJECTED);
+        } else {
+          // a setpoint 0 the boiler rejects or turns into its minimum: harmless
+          // while the heating is disabled, not with "Set the target temperature
+          // to 0" (the boiler would heat): that action gives way until chosen again
+          sp_check_ = OT_SP_OK;
+          if (!kept) zero_rejected_ = true;
+        }
+        break;
+      }
+      case 2:
+        if (sub_ == SUB_MEMBER) member_ok_ = type == OT_WRITE_ACK;
+        break;
+      case 3:
+        if (type == OT_READ_ACK) {
+          slave_flags_ = hb;
+          slave_member_ = lb;
+        }
+        have_slave_ = true;  // also with Unknown-DataId: nothing more to learn
+        slave_at_ = now | 1;
+        break;
+      case 57: {
+        const float v = ot_f88(hb, lb);
+        max_ch_ = (type == OT_READ_ACK && v > 0.0f && v <= 127.0f) ? v : NAN;  // a write (sync) tells nothing
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // ---- state for the firmware and the diagnostics
+  uint32_t sent() const { return sent_; }
+  uint32_t answered() const { return rx_; }
+  uint32_t missed() const { return missed_; }
+  // longest gap between two status answers in the last 1-2 minutes, the
+  // current one included (it grows while the boiler is silent); 0 = none yet
+  uint32_t status_gap_ms(uint32_t now) {
+    roll_(now);
+    const uint32_t cur = last_status_rx_ != 0 ? now - last_status_rx_ : 0;
+    return std::max(std::max(prev_max_, win_max_), cur);
+  }
+  bool left_out(uint8_t id, uint32_t now) const { return until_[id] != 0 && (int32_t) (until_[id] - now) > 0; }
+  std::string left_out_list(uint32_t now) const {
+    std::string s;
+    for (int i = 1; i < 256; i++) {
+      if (!left_out((uint8_t) i, now)) continue;
+      if (!s.empty()) s += ", ";
+      s += std::to_string(i);
+    }
+    return s;
+  }
+  // the hub has stopped sending (it is marked failed after a timer error)
+  bool stalled(uint32_t now, uint32_t timeout_ms) const { return last_send_ != 0 && (uint32_t) (now - last_send_) > timeout_ms; }
+  OtSetpointCheck setpoint_check() const { return sp_check_; }
+  float requested_setpoint() const { return req_setpoint_; }
+  float accepted_setpoint() const { return accepted_; }
+  float max_ch_setpoint() const { return max_ch_; }
+  // slave configuration (ID 3): MemberID code and flags reported by the boiler; -1 = not read yet
+  int boiler_member_id() const { return have_slave_ ? slave_member_ : -1; }
+  int boiler_flags() const { return have_slave_ ? slave_flags_ : -1; }
+  bool member_id_acknowledged() const { return member_ok_; }
+  // "Set the target temperature to 0" in force; zero_refused(): chosen, but the
+  // boiler has refused a setpoint 0, so the heating is disabled instead
+  bool keeps_heating_enabled() const { return keep_ch_; }
+  bool zero_refused() const { return opt_zero_ && zero_rejected_; }
+
+ protected:
+  enum Sub : uint8_t { SUB_NONE = 0, SUB_STATUS, SUB_SLAVE, SUB_MEMBER };
+
+  void status_options_(uint8_t &hb, uint8_t &lb, const OtOptions &o) {
+    const bool heating = hb & OT_STATUS_CH_ENABLE;  // the hub enables the heating only with a setpoint above 0
+    // "Set the target temperature to 0": the heating stays enabled, the burner
+    // stops on the setpoint and the boiler runs its pump overrun, for boilers
+    // that stop the pump at once when the heating is disabled.  Not if the
+    // boiler has refused a setpoint 0, until the action is chosen again.
+    const bool zero = o.disabling == OT_ZERO_SETPOINT;
+    if (zero != opt_zero_) zero_rejected_ = false;
+    opt_zero_ = zero;
+    keep_ch_ = zero && o.driven && !zero_rejected_;
+    if (keep_ch_) hb |= OT_STATUS_CH_ENABLE;
+    const bool summer = o.summer_from_heating ? heating == o.summer : o.summer;
+    hb = summer ? (hb | OT_STATUS_SUMMER) : (hb & ~OT_STATUS_SUMMER);
+    hb = o.dhw_block ? (hb | OT_STATUS_DHW_BLOCK) : (hb & ~OT_STATUS_DHW_BLOCK);
+    const bool ch2 = o.ch2_always || (o.ch2_heating && heating);
+    hb = ch2 ? (hb | OT_STATUS_CH2_ENABLE) : (hb & ~OT_STATUS_CH2_ENABLE);
+    if (o.immergas) lb = OT_IMMERGAS_LB;
+  }
+  // "Disable circuit only": with the heating off the boiler keeps the last flow
+  // setpoint (the heating is disabled by the status flag alone)
+  void flow_setpoint_(uint8_t &hb, uint8_t &lb, const OtOptions &o) {
+    const float v = ot_f88(hb, lb);
+    if (v > 0.0f) last_setpoint_ = v;
+    else if (o.disabling == OT_DISABLE_ONLY && last_setpoint_ > 0.0f) ot_set_f88(last_setpoint_, hb, lb);
+  }
+  static bool optional_read_(uint8_t want, uint8_t type) {
+    return type == OT_READ_DATA && want != 0 && want != 1 && want != 3 && want != 8 && want != 14;
+  }
+  bool slave_due_(uint32_t now) const {
+    if (last_status_rx_ == 0) return false;  // the boiler has not answered yet
+    if (have_slave_ && slave_at_ != 0 && (uint32_t) (now - slave_at_) < REINIT_MS) return false;
+    return slave_try_ == 0 || (uint32_t) (now - slave_try_) >= RETRY_MS;
+  }
+  // ID 2: sent when "Master member ID" is set; "Master flags" 0 = the boiler's own (ID 3)
+  uint16_t member_data_(const OtOptions &o) const {
+    const uint8_t flags = o.master_flags != 0 ? o.master_flags : (have_slave_ ? slave_flags_ : 0);
+    return (uint16_t) ((uint16_t) flags << 8 | o.member_id);
+  }
+  bool member_due_(uint32_t now, const OtOptions &o) const {
+    if (o.member_id == 0 || last_status_rx_ == 0) return false;   // not set, or no answer from the boiler yet
+    if (o.master_flags == 0 && !have_slave_) return false;         // its flags are needed first
+    if (member_try_ == 0 || member_data_(o) != member_sent_) return true;
+    return (uint32_t) (now - member_try_) >= (member_ok_ ? REINIT_MS : RETRY_MS);
+  }
+  void roll_(uint32_t now) {
+    if (win_start_ == 0) {
+      win_start_ = now | 1;
+    } else if ((uint32_t) (now - win_start_) >= GAP_WINDOW_MS) {
+      prev_max_ = (uint32_t) (now - win_start_) >= 2 * GAP_WINDOW_MS ? 0 : win_max_;
+      win_max_ = 0;
+      win_start_ = now | 1;
+    }
+  }
+
+  uint32_t sent_ = 0, rx_ = 0, rx_at_send_ = 0, missed_ = 0, last_send_ = 0;
+  uint8_t want_ = 0, sub_ = SUB_NONE, attempts_ = 0;
+  uint8_t skips_[256] = {};
+  uint32_t until_[256] = {};
+  bool have_status_ = false, keep_ch_ = false, opt_zero_ = false, zero_rejected_ = false;
+  uint8_t status_hb_ = 0, status_lb_ = 0;
+  float req_setpoint_ = 0.0f, last_setpoint_ = 0.0f, accepted_ = NAN, max_ch_ = NAN;
+  OtSetpointCheck sp_check_ = OT_SP_UNKNOWN;
+  bool have_slave_ = false;
+  uint8_t slave_flags_ = 0, slave_member_ = 0;
+  uint32_t slave_try_ = 0, slave_at_ = 0;
+  uint32_t member_try_ = 0;
+  uint16_t member_sent_ = 0;
+  bool member_ok_ = false;
+  uint32_t last_status_rx_ = 0, win_start_ = 0, win_max_ = 0, prev_max_ = 0;
+};
+
+// key of "Circuit disabling action" in the MQTT config and set commands
+inline const char *ot_disabling_key(size_t i) {
+  static const char *const k[] = {"disable", "zero_setpoint", "disable_and_zero"};
+  return i < 3 ? k[i] : "disable_and_zero";
+}
+
+// Text of "OpenTherm notice": what the boiler does differently from what the
+// thermostat asks (empty = nothing to report).  flow_max = "Flow temperature
+// maximum" set on the thermostat.
+inline std::string ot_notice(OtGuard &g, uint32_t now, float flow_max) {
+  std::string out;
+  char b[200];
+  auto add = [&]() {
+    if (!out.empty()) out += " ";
+    out += b;
+  };
+  if (g.zero_refused()) {
+    snprintf(b, sizeof(b), "The boiler does not accept the flow setpoint 0 °C: the heating is disabled instead.");
+    add();
+  }
+  if (g.setpoint_check() == OT_SP_REJECTED) {
+    snprintf(b, sizeof(b), "The boiler rejects the flow setpoint %.1f °C.", (double) g.requested_setpoint());
+    add();
+  } else if (g.setpoint_check() == OT_SP_LIMITED) {
+    snprintf(b, sizeof(b), "The boiler accepts %.1f °C instead of %.1f °C.", (double) g.accepted_setpoint(),
+             (double) g.requested_setpoint());
+    add();
+  }
+  const float mx = g.max_ch_setpoint();
+  if (!std::isnan(mx) && !std::isnan(flow_max) && flow_max > mx + 0.5f) {
+    snprintf(b, sizeof(b), "Boiler maximum %.0f °C, below the flow temperature maximum (%.0f °C).", (double) mx,
+             (double) flow_max);
+    add();
+  }
+  const std::string lo = g.left_out_list(now);
+  if (!lo.empty()) {
+    snprintf(b, sizeof(b), "No answer to Data-ID %.40s: left out for 10 minutes.", lo.c_str());
+    add();
+  }
+  return out;
+}
+
 // ------------------------------------------------------------- Schedule ----
 // Weekly program: 7 days (0 = Monday) x 24 hourly setpoints, kept in tenths
 // of degC.  Each day travels as text: 24 values separated by commas, e.g.
@@ -1185,6 +1527,10 @@ inline Chrono &chrono() {
 inline ProfileBank &profiles() {
   static ProfileBank b;
   return b;
+}
+inline OtGuard &ot_guard() {
+  static OtGuard g;
+  return g;
 }
 
 }  // namespace tstat

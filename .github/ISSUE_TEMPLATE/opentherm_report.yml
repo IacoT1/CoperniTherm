@@ -15,6 +15,12 @@ body:
     validations:
       required: true
   - type: input
+    id: boiler_board
+    attributes:
+      label: Boiler control board and firmware, if known
+      description: The same model can behave differently with another control board or firmware (shown on the boiler display or its service menu, or written on the board).
+      placeholder: "Bertelli / Siemens / Honeywell board, firmware 1.2, year of manufacture, ..."
+  - type: input
     id: adapter
     attributes:
       label: OpenTherm adapter
@@ -37,7 +43,7 @@ body:
     id: version
     attributes:
       label: Firmware version and ESPHome version
-      placeholder: "1.11.0, ESPHome 2026.11.2"
+      placeholder: "1.13.0, ESPHome 2026.11.2"
   - type: dropdown
     id: status
     attributes:
@@ -60,6 +66,25 @@ body:
         - label: Boiler modulation
         - label: Boiler flame
         - label: Boiler hot water (while a hot water tap is open)
+  - type: input
+    id: link
+    attributes:
+      label: "Link line (Settings, OpenTherm boiler card)"
+      description: Requests sent, missed answers and the longest pause between two status answers, after at least 10 minutes.
+      placeholder: "1234 sent · 0 missed · 1 s"
+  - type: input
+    id: notice
+    attributes:
+      label: "OpenTherm notice (Settings, OpenTherm boiler card), if any"
+      placeholder: "The boiler accepts 60.0 °C instead of 75.0 °C."
+  - type: textarea
+    id: compat
+    attributes:
+      label: Compatibility options changed from the default
+      description: |
+        Settings, OpenTherm boiler, Boiler compatibility (OTGateway options). Write "none" if all are at the default,
+        and say which problem each change solved (see the Boiler compatibility section of the README).
+      placeholder: "none / Fix for Immergas boilers: on (before, the boiler ignored the setpoint)"
   - type: dropdown
     id: follows
     attributes:

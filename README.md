@@ -51,7 +51,7 @@ The owner of the project calls artificial intelligence a *Copernican revolution*
 - **Sea-level pressure** (optional): with the *Altitude* set, the absolute pressure of the QMP6988 and/or the one received over MQTT can be reduced to sea level, with two separate switches (*Settings → Temperature source → Atmospheric pressure*).
 - **Weekly schedule**: one setpoint for every hour of the 7 days, with *Manual* / *Schedule* mode; time from NTP (server chosen in the web UI) or, without it, from the Ecowitt gateway; see [Weekly schedule](#weekly-schedule).
 - **Control**: hysteresis (0.1 °C steps) or **PID** with time-proportioned relay and **auto-tune** (relay method, Ziegler-Nichols / Tyreus-Luyben / No overshoot rules).
-- **OpenTherm** for modulating boilers: with an OpenTherm adapter the PID computes the **flow temperature** and sends it to the boiler, instead of switching it on and off; the web UI shows flow, return, modulation, flame and faults read from the boiler. ON/OFF systems keep using the relay. See [OpenTherm](#opentherm-modulating-boilers).
+- **OpenTherm** for modulating boilers: with an OpenTherm adapter the PID computes the **flow temperature** and sends it to the boiler, instead of switching it on and off; the web UI shows flow, return, modulation, flame and faults read from the boiler. The compatibility options have the names and meanings of the OTGateway project, so that the settings its users found for many boilers can be copied ([Boiler compatibility](#boiler-compatibility)). ON/OFF systems keep using the relay. See [OpenTherm](#opentherm-modulating-boilers).
 - **Control profiles** *Heat pump*, *Boiler* and *Custom*: each one has its own control parameters and its own **output** (relay, MQTT, both, or OpenTherm), see [Control profiles](#control-profiles).
 - **Heating or cooling**, selectable.
 - **Fail-safe**: with any fault of the temperature sensors the relay is forced OFF (the pressure is only informative). On the Shelly, also on internal overheating (NTC on the Gen3, chip temperature on the Gen4).
@@ -117,7 +117,7 @@ If red and green of the LED look swapped, change `status_led_channel_colors` (de
 2. First flash over USB: `esphome run smart-thermostat.yaml` or `esphome run thermostat-m5.yaml` (for the Shelly see [Shelly 1 Gen3 version](#shelly-1-gen3-version) and [Shelly 1 Gen4 version](#shelly-1-gen4-version)). On the ESP32-S3 board, if the port is not seen, hold BOOT while plugging in the cable; on the AtomS3 Lite hold the side reset button for about 2 seconds (an internal green LED lights up).
 3. Later updates: OTA from the dashboard/CLI, encrypted with the same key as the project's API (`ota: encryption:`). Without that key, the upload from the web UI (step 4) and USB flashing remain.
 4. Or from the web UI: *Settings → Firmware update*. The file comes from the ESPHome dashboard with *Install → Manual download → OTA format* (`.ota.bin`, not the *factory* image); from the command line, `esphome upload <file>.yaml --ota-platform web_server`. During the update the relay is OFF; the settings are kept; at the end the page reloads by itself when the device answers again.
-   The version of the firmware (e.g. `1.12.0`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
+   The version of the firmware (e.g. `1.13.0`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
    **Security**: the web upload is not covered by the encryption of the native OTA, so anyone on the LAN can upload a firmware. On an untrusted network, enable `auth:` under `web_server:` (user and password for the whole web UI) or remove `- platform: web_server` under `ota:`. For the same reason ESPHome may show an informative warning while building.
 
 The device name gets the MAC suffix (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), useful with several thermostats. In Home Assistant each project asks for its own key: `api_encryption_key` for Smart Thermostat, `api_encryption_key_m5` for Thermostat-M5, `api_encryption_key_shelly` for Thermostat-Shelly1G3 and Thermostat-Shelly1G4 (if you use your own `secrets.yaml`, add this key).
@@ -261,7 +261,15 @@ Differences from the Gen3:
 
 ## Logs and flash wear
 
-Logs are never written to the flash: they go only to the USB port, to the web UI (*Settings → Logs*, kept in the browser) and to the Home Assistant/ESPHome logs while someone opens them. The flash (NVS partition) holds only the settings and the WiFi credentials: ESPHome saves them at most once a minute (`preferences: flash_write_interval`, default 1 min), only if they changed, and NVS spreads the writes over several sectors. Sensor readings, relay state, LED and the values published on MQTT stay in RAM.
+Logs are never written to the flash: they go only to the USB port, to the web UI (*Settings → Logs*, kept in the browser) and to the Home Assistant/ESPHome logs while someone opens them. The flash (NVS partition) holds only the settings and the WiFi credentials, and to make it last:
+
+- a setting is written only when its value changes, never on a mere repeat;
+- the changes are gathered and written at most once every **10 minutes** (`preferences: flash_write_interval: 10min`; ESPHome's default is 1 minute): a value changed several times in that time, for example the setpoint moved with the dial, is written once;
+- a restart, a firmware update or the *Restart* button write the pending changes at once, so only a power cut within 10 minutes of a change can lose it;
+- NVS spreads the writes over the sectors of its partition (wear levelling);
+- sensor readings, relay state, LED, OpenTherm values and counters, notices and everything published on MQTT stay in RAM.
+
+The OpenTherm link counters (*OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap*, *Boiler member ID*) are published at most once a minute and only when they change; in Home Assistant they are **disabled by default**, so that its recorder does not keep writing them to the disk (often an SD card) unless you enable them. The web UI always shows them.
 
 ## Control logic
 
@@ -342,13 +350,13 @@ The connections are **crossed**: adapter OUT to the input of the thermostat, IN 
 
 1. *Settings → Thermostat → Output* = **OpenTherm** in the profile that drives the boiler (for example *Boiler*). The algorithm switches to **PID** and stays there as long as the output is OpenTherm (if *Hysteresis* is chosen, the selector goes back to PID within a second).
 2. *Flow temperature minimum* / *maximum* (*Settings → Thermostat*, keys `flow_min` / `flow_max`, default 30 / 60 °C, shared by the three profiles): PID output 0 % = minimum, 100 % = maximum, in 0.1 °C steps. As a reference: about 40 °C maximum for floor heating (in any case within the limit of the screed), 60–70 °C for radiators. The limit set on the boiler applies as well.
-3. Without heating demand (PID output below 0.2 %; it restarts above 1 %) the thermostat sends a flow setpoint of **0** and disables heating: the boiler stops. The same with the thermostat off, sensor fault, firmware update, reset, thermal protection (Shelly) and in *Cooling* mode: OpenTherm drives **heating only** (the web UI shows a warning).
+3. Without heating demand (PID output below 0.2 %; it restarts above 1 %) the thermostat sends a flow setpoint of **0** and disables heating: the boiler stops (other ways to stop it: *Circuit disabling action* in [Boiler compatibility](#boiler-compatibility)). The same with the thermostat off, sensor fault, firmware update, reset, thermal protection (Shelly) and in *Cooling* mode: OpenTherm drives **heating only** (the web UI shows a warning).
 4. The *Minimum on / off time* of the profile applies here too, to the heating enable; the *PID cycle time* is not used.
 5. **Auto-tune**: the relay test switches the boiler on at the maximum flow temperature and off, then computes Kp / Ki / Kd. The parameters depend on the minimum–maximum range: if it is changed a lot, repeat the auto-tune.
 6. **Domestic hot water**: stays managed by the boiler with its own settings (the thermostat always leaves it enabled).
 7. The relay stays open and the `<prefix>/relay` topic stays `OFF`; *Output active* and `demand` show the heating request.
 
-Without an adapter, or with another output, the component keeps polling the line without an answer: no effect on the rest of the thermostat, and the log of the component is limited to errors (`logs: opentherm: ERROR`). A reading the boiler does not support (answer *Unknown-DataId* or *Data-Invalid*) is not published, so its field stays empty instead of showing a meaningless value. If the boiler stops answering for 30 s, flow, return, modulation, flame and fault become unknown (empty in the web UI, `unknown` in Home Assistant, `null` on MQTT) until it answers again, so old values are never shown as current.
+Without an adapter, or with another output, the component keeps polling the line without an answer: no effect on the rest of the thermostat, and the log of the component is limited to errors (`logs: opentherm: ERROR`). A reading the boiler does not support (answer *Unknown-DataId* or *Data-Invalid*, or a flow temperature of 0 °C) is not published, so its field stays empty instead of showing a meaningless value; a reading the boiler never answers at all is left out after a few attempts, so that it cannot stop the other messages (see [Boiler compatibility](#boiler-compatibility)). If the boiler stops answering for 30 s, flow, return, modulation, flame and fault become unknown (empty in the web UI, `unknown` in Home Assistant, `null` on MQTT) until it answers again, so old values are never shown as current.
 
 ### Status and readings
 
@@ -361,10 +369,116 @@ Without an adapter, or with another output, the component keeps polling the line
 | *Boiler flow temperature* / *Boiler return temperature* | flow and return measured by the boiler |
 | *Boiler modulation* | modulation level of the flame (%) |
 | *Boiler flame*, *Boiler heating*, *Boiler hot water*, *Boiler fault* | burner state, heating and hot water in progress, fault reported by the boiler |
+| *Boiler maximum flow setpoint* | maximum flow temperature set on the boiler (OpenTherm ID 57), empty if the boiler does not report it |
+| *OpenTherm notice* | what the boiler does differently from what it is asked: a flow setpoint it rejects or changes, a maximum below *Flow temperature maximum*, a reading it never answers (empty = nothing to report); also as a warning on the Home page |
+| *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | link counters since the last restart: requests sent, requests without an answer, longest gap between two status answers in the last minutes (normally about 1 s); disabled by default in Home Assistant |
+| *Boiler member ID* | MemberID code reported by the boiler (OpenTherm ID 3); disabled by default in Home Assistant |
 
 The Home page shows the flow temperature in the *Output* tile (`OpenTherm · flow 44.5 °C · flame on`) and a warning if the boiler does not answer or reports a fault; with a boiler fault the LED of the Shelly blinks fast.
 
-MQTT: `<prefix>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`; the same go on `<prefix>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`.
+MQTT: `<prefix>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; the same go on `<prefix>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`, and the compatibility options below (`{"ot_immergas_fix":true}`, …).
+
+### Boiler compatibility
+
+OpenTherm is a standard, but boilers do not all read it the same way. The **OTGateway** project ([github.com/Laxilef/OTGateway](https://github.com/Laxilef/OTGateway)), an OpenTherm gateway used with many boilers for years, has collected what its users found and keeps a [list of boilers](https://github.com/Laxilef/OTGateway/wiki/Boilers) with the settings each one needed. CoperniTherm learnt from it in two ways: some measures are always active in the firmware, and the compatibility options have **the same names and meanings as in OTGateway**, so that a setting reported there can be copied here. The code is written from scratch: OTGateway is released under GPL-3.0, CoperniTherm under MIT, and no line of OTGateway is used.
+
+#### Measures always active
+
+| Problem | What the firmware does |
+|---|---|
+| A boiler that never answers a message (instead of replying *Unknown-DataId*) would stop all the others: ESPHome's OpenTherm component sends the same message again until it gets an answer, so status and flow setpoint would no longer reach the boiler | after two attempts without an answer the thermostat sends a status request in its place, so the cycle goes on; a reading skipped three times running is left out for 10 minutes and its field stays empty; status and flow setpoint are never left out |
+| A flow setpoint the boiler rejects, or changes into another value (outside its range) | the answer of the boiler is checked at every message: *OpenTherm notice* says what it accepts instead |
+| A maximum flow temperature set on the boiler (or the knob of the boiler) lower than *Flow temperature maximum*: the upper part of the PID range does nothing | the maximum is read (ID 57) and compared: *OpenTherm notice* asks to raise the limit of the boiler or to lower *Flow temperature maximum* |
+| A boiler that keeps reporting the last modulation with the flame off, or 0 °C for a sensor it does not have | modulation 0 with the flame off; a flow temperature of 0 °C or less is not shown |
+| Problems that show only now and then | link counters (*OpenTherm requests*, *missed answers*, *longest status gap*): useful in a report |
+| After a rare internal error ESPHome's OpenTherm component stops for good | if no request has left for 2 minutes the thermostat restarts by itself, so that the boiler is driven again |
+
+On some boilers **the heating temperature knob of the boiler is a hard limit** (reported for the Ideal Logic Heat2): set it at least to *Flow temperature maximum*, otherwise the boiler stops there whatever the thermostat asks.
+
+#### Compatibility options
+
+*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, shown with the OpenTherm output; the names are those of OTGateway. All are off by default: the requests are then those of the OpenTherm specification.
+
+| Option (as in OTGateway) | What it changes | MQTT `set` key |
+|---|---|---|
+| *Circuit disabling action* | what the boiler receives when the heating stops: *Disable circuit and set the target temperature to 0* (default), *Set the target temperature to 0* (heating left enabled, the burner stops on the setpoint: for boilers that stop the pump at once when the heating is disabled; if the boiler refuses the 0 the heating is disabled anyway and *OpenTherm notice* says so), *Disable circuit only* (the last flow setpoint stays) | `ot_disabling_action`: `disable_and_zero` / `zero_setpoint` / `disable` |
+| *Fix for Immergas boilers* | 0xCA in the low byte of the status request | `ot_immergas_fix` |
+| *Summer/winter mode* | summer/winter flag of the status request (bit 5) on | `ot_summer_winter_mode` |
+| *Heating state as summer/winter mode* | the flag follows the heating: on while the heating is off (with *Summer/winter mode* also on: on while heating) | `ot_heating_state_as_summer_winter` |
+| *DHW blocking* | hot water blocking flag of the status request (bit 6) on | `ot_dhw_blocking` |
+| *CH2 always enabled* | second heating circuit always enabled (bit 4) | `ot_ch2_always_enabled` |
+| *Duplicate heating to CH2* | the second circuit gets the same heat request and flow setpoint (ID 8) | `ot_duplicate_heating_to_ch2` |
+| *Sync max heating temp with target temp* | the maximum flow temperature of the boiler (ID 57) is written equal to the flow setpoint; the boiler may keep it in its memory, so use it only if the boiler needs it | `ot_sync_max_temp` |
+| *Master member ID* | MemberID code sent to the boiler (ID 2); 0 = not sent | `ot_member_id` (0–255) |
+| *Master flags* | flags sent with the Master member ID; 0 = those reported by the boiler | `ot_master_flags` (0–255) |
+| *Max modulation level* | highest burner power the boiler may use, in % (ID 14); 0 = not sent, the boiler keeps its own | `ot_max_modulation` (0–100) |
+
+#### Before changing anything
+
+The settings of the list below were found by OTGateway users, some of them years ago, on boilers with a given control board and firmware: the manufacturer may have changed both since, and the same model may now work with the standard requests. So:
+
+1. start with **all the options off** (the default) and check that the boiler heats, stops and modulates;
+2. change something **only if the boiler shows a problem**, and only the setting given for your model;
+3. one setting at a time, checking *OpenTherm status*, *OpenTherm notice* and the link counters after each change;
+4. if the change does not help, put it back: a setting that is not needed can make another boiler work worse.
+
+| What the boiler does | What to try (only if it happens) |
+|---|---|
+| It answers (status *Connected*) but does not heat, although *Flow setpoint* is above 0 | the settings of your model in the list; without one: *Summer/winter mode*, or *Heating state as summer/winter mode*; then *CH2 always enabled* or *Duplicate heating to CH2* |
+| Immergas boiler that does not answer or ignores the requests | *Fix for Immergas boilers* |
+| When the heating stops, the pump stops at once (no pump overrun) | *Circuit disabling action* = *Set the target temperature to 0* |
+| The boiler is in the list with a member ID | *Master member ID* with that number |
+| Hot water problems on a boiler of the list that mentions *DHW blocking* | *DHW blocking* as given for the model |
+| *OpenTherm notice*: the boiler accepts another flow setpoint | set *Flow temperature minimum* / *maximum* within the range of the boiler |
+| *OpenTherm notice*: boiler maximum below *Flow temperature maximum* | raise the maximum on the boiler (panel or knob), or lower *Flow temperature maximum*; *Sync max heating temp with target temp* only if the boiler cannot be set otherwise |
+| *OpenTherm notice*: no answer to a Data-ID | nothing to do: that reading stays empty; a report is welcome |
+
+#### Boilers reported by OTGateway users
+
+From the [OTGateway list](https://github.com/Laxilef/OTGateway/wiki/Boilers) (December 2026), translated into the settings of CoperniTherm. These are reports of OTGateway users, **not tests of CoperniTherm**, and the settings apply **only if your boiler shows the problem** (see above). "Not reported" lists the readings that the boiler did not provide: their fields stay empty, nothing to set.
+
+| Make | Model | Set in CoperniTherm, only if needed | Notes |
+|---|---|---|---|
+| Baxi | LUNA Duo-tec E 24 | *CH2 always enabled* (only with boiler parameter P67 = 02), *Heating state as summer/winter mode* | |
+| Baxi | Luna Duo-Tec 1.24 | *CH2 always enabled* (with boiler parameters P67 = 0 and P10 = 0) | |
+| Baxi | AMPERA, AMPERA Pro | *Master member ID* = 4 | OTGateway also needs *Ignore diag state*: not needed here (CoperniTherm does not use the diagnostic flag). Not reported: pressure, exhaust and return temperature |
+| Baxi | Slim 1.620 IN | Bertelli board: *Heating state as summer/winter mode*. Any board without an indirect hot water cylinder: *DHW blocking* (with a cylinder it stays off) | Siemens board: no option. Pressure and DHW flow not reported. Reported problem: on some Bertelli boards (2023–2024) the boiler hangs when its weekly anti-legionella cycle starts |
+| Baxi | LUNA-3 COMFORT | none available | OTGateway users enable *Duplicate DHW to CH2*, which concerns the hot water temperature: CoperniTherm leaves the hot water to the boiler |
+| Baxi | ECO Four 24 F | none | modulation only during hot water; pressure and DHW flow not reported |
+| Baxi | ECO-4s | none; leave *Max modulation level* at 0 | ID 14 not supported; DHW flow not reported |
+| Beretta | MyNute X 20 R.S.I., MyNute X 30 R.S.I. | none: *Summer/winter mode* must stay off | fan speed, DHW flow, exhaust CO2 not reported |
+| De Dietrich | PMC-M 24/28MI PLUS | *Master member ID* = 11, *Summer/winter mode*; *CH2 always enabled* off | pressure, DHW flow, exhaust temperature not reported |
+| De Dietrich | MS 24 FF | none | the diagnostic flag is always on (no effect here); fault code not reported |
+| Ferroli | DOMIcompact C 24 (board MF08FA) | *Master member ID* = 211 | pressure not reported |
+| Ferroli | Divatech D C24 | *Summer/winter mode* | modulation not reported |
+| Ideal | Logic Heat2 H18 | none | the temperature control of the boiler is a hard limit: set it at least to *Flow temperature maximum* |
+| Ideal | Logic C30 | none; leave *Max modulation level* at 0 | ID 14, exhaust temperature and pressure not supported |
+| Immergas | Nike Mythos 24, Victrix Zeus 25 | *Fix for Immergas boilers* | Victrix Zeus: DHW flow not reported |
+| Immergas | Eolo Mythos 24 4 R | *Fix for Immergas boilers*, *CH2 always enabled* | |
+| Intergas | Xtreme 36 | *Master member ID* = 173 | |
+| Italtherm | Time Max 30F | *Summer/winter mode* | pressure not reported |
+| ATAG | E325EC | *Master member ID* = 48, *Summer/winter mode* | |
+| Viessmann | Vitodens 100-W B1KC150 | *Summer/winter mode*, *Duplicate heating to CH2* | |
+| Viessmann | Vitodens 100-W B1HC042 | none available | OTGateway users enable *Duplicate DHW to CH2* (hot water temperature, left to the boiler here) |
+| Warmhaus | Enerwa Plus | *Heating state as summer/winter mode* | |
+| Rinnai | M060SN | none | OTGateway users switch off *Get min/max temp from boiler*: CoperniTherm does not read those limits |
+| Termet | Gold Plus 2 | none | reported problem: hot water cannot be switched off (CoperniTherm never switches it off) |
+
+Reported as working **with the default settings of OTGateway**: Baxi ECO Nova, NUVOLA Duo-tec HT 16, LUNA-3, Duo-tec Compact 24, ECO Life 1.24 F, Eco 5 Compact; Beretta MySmart 20 R.S.I.; Ferroli Kalis 24C, Atlas D Unit 30, Bluehelix Hitech RRT 28C / 24C, Fortuna F24, Bluehelix 25K50; Ideal Vogue Max 32; Intergas Kombi Kompakt; Remeha Calenta Ace 40C, Avanta Plus 28C; Viessmann Vitodens 0-50w; AEG GBA124; Termet Ecocondens Silver 35kW, RED by Termet; Radiant R2KA; Baltur Tesis 24; Navien NCB700; Buderus Logamax U072; Bosch GAZ 6000 W; Mizudo M24TH / M15TH; Vaillant hrSOLIDE VHR NL 18-22C; Nova Florida Delfis CTFS 24; Hoval Topgas Combi; EVAN EXPERT PLUS. Several do not report some readings (pressure, return or exhaust temperature, DHW flow): those fields stay empty.
+
+#### Differences from the defaults of OTGateway
+
+The defaults of CoperniTherm follow the OpenTherm specification; those of OTGateway, with which the boilers above were tested, differ in five points. If a boiler reported as working "with the defaults" does not work here, set these like OTGateway, one at a time:
+
+| Setting | CoperniTherm | OTGateway |
+|---|---|---|
+| *CH2 always enabled* | off | on |
+| *Max modulation level* | not sent (0) | 100 %, always sent |
+| *Sync max heating temp with target temp* | off | on |
+| *Master member ID* 0 | ID 2 not sent | the code of the boiler sent back: enter the value shown in *Boiler member ID* |
+| *Get min/max temp from boiler* | not available: the maximum (ID 57) is only read and compared (*OpenTherm notice*) | the limits of the boiler adapt the flow temperature range |
+
+Options of OTGateway not available in CoperniTherm, because the thermostat drives only the heating and leaves the hot water to the boiler: *Duplicate DHW to CH2*, *DHW state as DHW blocking* (no effect with the hot water always enabled), *Ignore diag state* (the diagnostic flag is not used), native OTC mode, date and time on the boiler, fault reset from the thermostat.
 
 ## OpenTherm boiler simulator (bench test)
 
@@ -447,7 +561,7 @@ Default prefix: `thermostat/<device-name>` (shown in the web UI and in the *MQTT
 
 With *Retained messages* on (default) every topic except `event` is retained, last will included. With it off, no message is retained: at the reconnection after switching it off, the thermostat clears from the broker the values still stored there, by sending an empty retained message on each topic (subscribed clients therefore receive an empty payload once). `<prefix>/state` is published at every change and periodically (*Publish interval*, default 30 s). Changes in quick succession (for example + / − pressed several times, or the dial dragged) give **one** publication, 1.5 s after the last change; the relay instead is published the moment it switches. The single topics (`/relay`, `/temperature`, `/setpoint`, …, `/config`, `/schedule`) are published **once per change of value**: one `/relay` message per switching. On connecting to the broker and with the `refresh` command everything is published again. Messages leave at once and in the order they are generated, from a dedicated task. If a state topic changes again while its previous message is still waiting, for example on a slow network, only the latest value is sent: `<prefix>/relay` never delivers an old state after the new one. Events (`/event`) are all sent, one by one. `<prefix>/relay` and `<prefix>/event` use **QoS 1** (delivery confirmed by the broker), as does the online/offline status; the other topics QoS 0. The state topics (`<prefix>/mode`, `<prefix>/relay`, …) are **read-only**: commands always go to `/set`, and every command gets an acknowledgement on `<prefix>/event` (`"ok":true` or `false`).
 
-Keys accepted by `set`: `setpoint`, `setpoint_max`, `enabled`, `mode` (heat/cool), `profile` (heat_pump/boiler/custom), `output` (relay/mqtt/both/opentherm), `flow_min`, `flow_max` (°C, OpenTherm), `algorithm` (hysteresis/pid), `hysteresis`, `kp`, `ki`, `kd`, `pid_cycle_time`, `min_on_time`, `min_off_time`, `autotune` (start/stop), `autotune_rule`, `autotune_noise_band`, `autotune_max_rise`, `autotune_max_fall` (hours, 1–24), `autotune_cycles` (1–5), `sensor_source` (sht3x/mqtt/ecowitt), `sensor_topic`, `ecowitt_topic`, `ecowitt_sensor` (gateway/ch1…ch8/outdoor), `ecowitt_pressure` (relative/absolute), `ecowitt_http` (true/false), `ecowitt_http_port`, `sensor_timeout`, `sht_temp_offset`, `sht_hum_offset`, `mqtt_temp_offset`, `mqtt_hum_offset` (also used for Ecowitt), `altitude` (m), `sea_level_local`, `sea_level_mqtt` (true/false), `publish_interval`, `status_led` (true/false, also on the Shelly), `input_mode` (Shelly only: disabled/switch/button), `mqtt_enabled`, `mqtt_broker`, `mqtt_port`, `mqtt_username`, `mqtt_password`, `mqtt_client_id`, `topic_prefix`, `mqtt_security` (none/tls_bundle/tls_ca/tls_insecure), `mqtt_verify_hostname`, `mqtt_retain` (true/false), `mqtt_server` (true/false), `mqtt_server_port`, `mqtt_server_username`, `mqtt_server_password`, `relay_inverted` (true/false), `setpoint_mode` (manual/schedule), `ntp_server`, `timezone`, `schedule_monday` … `schedule_sunday` (also `schedule_mon` … `schedule_sun`: 24 comma-separated values), `refresh`, `restart`, `factory_reset` (value `CONFIRM`). The state also contains `setpoint_mode`, `schedule_setpoint` and `schedule_override`.
+Keys accepted by `set`: `setpoint`, `setpoint_max`, `enabled`, `mode` (heat/cool), `profile` (heat_pump/boiler/custom), `output` (relay/mqtt/both/opentherm), `flow_min`, `flow_max` (°C, OpenTherm), `ot_disabling_action` (disable_and_zero/zero_setpoint/disable), `ot_immergas_fix`, `ot_summer_winter_mode`, `ot_heating_state_as_summer_winter`, `ot_dhw_blocking`, `ot_ch2_always_enabled`, `ot_duplicate_heating_to_ch2`, `ot_sync_max_temp` (true/false), `ot_member_id`, `ot_master_flags` (0–255), `ot_max_modulation` (0–100, OpenTherm compatibility), `algorithm` (hysteresis/pid), `hysteresis`, `kp`, `ki`, `kd`, `pid_cycle_time`, `min_on_time`, `min_off_time`, `autotune` (start/stop), `autotune_rule`, `autotune_noise_band`, `autotune_max_rise`, `autotune_max_fall` (hours, 1–24), `autotune_cycles` (1–5), `sensor_source` (sht3x/mqtt/ecowitt), `sensor_topic`, `ecowitt_topic`, `ecowitt_sensor` (gateway/ch1…ch8/outdoor), `ecowitt_pressure` (relative/absolute), `ecowitt_http` (true/false), `ecowitt_http_port`, `sensor_timeout`, `sht_temp_offset`, `sht_hum_offset`, `mqtt_temp_offset`, `mqtt_hum_offset` (also used for Ecowitt), `altitude` (m), `sea_level_local`, `sea_level_mqtt` (true/false), `publish_interval`, `status_led` (true/false, also on the Shelly), `input_mode` (Shelly only: disabled/switch/button), `mqtt_enabled`, `mqtt_broker`, `mqtt_port`, `mqtt_username`, `mqtt_password`, `mqtt_client_id`, `topic_prefix`, `mqtt_security` (none/tls_bundle/tls_ca/tls_insecure), `mqtt_verify_hostname`, `mqtt_retain` (true/false), `mqtt_server` (true/false), `mqtt_server_port`, `mqtt_server_username`, `mqtt_server_password`, `relay_inverted` (true/false), `setpoint_mode` (manual/schedule), `ntp_server`, `timezone`, `schedule_monday` … `schedule_sunday` (also `schedule_mon` … `schedule_sun`: 24 comma-separated values), `refresh`, `restart`, `factory_reset` (value `CONFIRM`). The state also contains `setpoint_mode`, `schedule_setpoint` and `schedule_override`.
 
 ```bash
 mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set/setpoint -m '{"setpoint":21.5}'
@@ -584,13 +698,15 @@ GitHub Actions also builds every firmware, and the probe firmware of the Gen4, w
 - **Ecowitt: no data**: check with MQTT Explorer the exact topic and that the payload contains the chosen channel (e.g. `temp1f` for CH1). The log shows `Ecowitt data on '…' has no value for sensor '…'` if the channel is missing.
 - **Shelly: unrealistic "Device temperature"**: on the Gen3 the NTC is not calibrated; compare it, cold, with the room temperature. If the reading were far off, adjust the protection thresholds. On the Gen4 it is the chip temperature, normally about 20 °C above the room.
 - **OpenTherm "No response from the boiler"**: check the 3.3 V supply of the adapter, the crossed connections (OUT → input, IN → output) and the two wires to the OpenTherm terminals of the boiler; check in the manual that the boiler really has OpenTherm. With the pins swapped, or a different adapter, the component receives no valid answer: the log shows `opentherm` errors. The [boiler simulator](#opentherm-boiler-simulator-bench-test) separates a wiring problem of the thermostat from a problem of adapter or boiler.
+- **OpenTherm: the boiler answers but does not heat** (status *Connected*, *Flow setpoint* above 0): see [Boiler compatibility](#boiler-compatibility), starting from the settings of your model, one at a time.
+- **OpenTherm notice**: *The boiler accepts … instead of …* or *Boiler maximum … below the flow temperature maximum*: bring *Flow temperature minimum* / *maximum* within the range of the boiler, or raise its maximum (panel or knob). *No answer to Data-ID …*: that reading stays empty, nothing to do.
 - **MQTT server "Error: cannot listen on port …"**: the port is already used (80 by the web UI, 8080 by the Ecowitt receiver): choose another one. The server retries by itself every 30 s.
 - **The thermostat with the server does not connect to itself**: *MQTT enabled* must be on and the broker address empty (or `127.0.0.1`); with user and password set in the server and a different user in *MQTT broker*, the one of *MQTT broker* is used.
 - **MQTT "Error: broker refused connection"**: credentials or permissions on the broker. **"TLS certificate verification failed"**: try *TLS (CA bundle)* or switch off *Verify hostname* if you use an IP address.
 
 ## Contributing
 
-- **OpenTherm**: if you have an OpenTherm boiler, please open a report with the [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose) form: brand and model, adapter, status shown, available readings and a few lines of log. Knowing that it works is useful too. The same form is the place for reports on the [adapter board](hardware/opentherm-adapter-shelly1/).
+- **OpenTherm**: if you have an OpenTherm boiler, please open a report with the [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose) form: brand and model, adapter, status shown, available readings, the *Link* line of *Settings → OpenTherm boiler* (requests, missed answers, longest gap), the compatibility options you changed and a few lines of log. Knowing that it works with the default settings is useful too. The same form is the place for reports on the [adapter board](hardware/opentherm-adapter-shelly1/).
 - **Problems**: *Problem report* form, with board, firmware and ESPHome versions, log.
 - **Code changes**: before the pull request, `sh tests/run_tests.sh` and `sh tests/run_ui_tests.sh`; GitHub Actions runs them again and builds every firmware. The interface texts are in English; the Italian version is generated with `python3 tools/make_ita.py`, which lists the new texts to translate in `tools/i18n_it.py`.
 
@@ -598,4 +714,6 @@ GitHub Actions also builds every firmware, and the probe firmware of the Gen4, w
 
 Code, documentation and the adapter board in `hardware/` are released under the [MIT](LICENSE) license.
 
-The project uses [ESPHome](https://esphome.io) and its `opentherm` component; the reference adapter is the *OpenTherm Adapter* by [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter), whose circuit is also used by the adapter board of this project. OpenTherm is a trademark of the OpenTherm Association; Ecowitt, Shelly and M5Stack are trademarks of their respective owners. The project is not affiliated with any of them.
+The project uses [ESPHome](https://esphome.io) and its `opentherm` component; the reference adapter is the *OpenTherm Adapter* by [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter), whose circuit is also used by the adapter board of this project.
+
+Thanks to the developers and the users of **[OTGateway](https://github.com/Laxilef/OTGateway)**: their years of work with real boilers, and the [list of boilers](https://github.com/Laxilef/OTGateway/wiki/Boilers) with the settings each one needed, are the basis of the [boiler compatibility](#boiler-compatibility) of CoperniTherm. Its options keep the names and meanings of OTGateway so that the users of both projects recognise them. The code is written from scratch: OTGateway is released under GPL-3.0, and to respect that license no part of its code is used in CoperniTherm. OpenTherm is a trademark of the OpenTherm Association; Ecowitt, Shelly and M5Stack are trademarks of their respective owners. The project is not affiliated with any of them.

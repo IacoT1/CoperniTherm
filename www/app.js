@@ -37,6 +37,14 @@
     otSet: 'sensor/flow_setpoint', otTemp: 'sensor/boiler_flow_temperature', otRet: 'sensor/boiler_return_temperature',
     otMod: 'sensor/boiler_modulation', otFlame: 'binary_sensor/boiler_flame', otCh: 'binary_sensor/boiler_heating',
     otDhw: 'binary_sensor/boiler_hot_water', otFault: 'binary_sensor/boiler_fault', otStatus: 'text_sensor/opentherm_status',
+    otNotice: 'text_sensor/opentherm_notice', otMaxCh: 'sensor/boiler_maximum_flow_setpoint',
+    otReq: 'sensor/opentherm_requests', otMiss: 'sensor/opentherm_missed_answers', otGap: 'sensor/opentherm_longest_status_gap',
+    otImmergas: 'switch/opentherm_fix_for_immergas_boilers', otSummer: 'switch/opentherm_summer_winter_mode',
+    otSummerHeat: 'switch/opentherm_heating_state_as_summer_winter_mode', otDhwBlock: 'switch/opentherm_dhw_blocking',
+    otCh2Always: 'switch/opentherm_ch2_always_enabled', otCh2Heat: 'switch/opentherm_duplicate_heating_to_ch2',
+    otSyncMax: 'switch/opentherm_sync_max_heating_temp', otDisabling: 'select/opentherm_circuit_disabling_action',
+    otMember: 'number/opentherm_master_member_id', otFlags: 'number/opentherm_master_flags',
+    otMaxMod: 'number/opentherm_max_modulation_level', otBoilerMember: 'sensor/boiler_member_id',
     flowMin: 'number/flow_temperature_minimum', flowMax: 'number/flow_temperature_maximum',
     led: 'switch/status_led',
     pdHp: 'text/profile_data_heat_pump', pdBoiler: 'text/profile_data_boiler', pdCustom: 'text/profile_data_custom',
@@ -68,9 +76,12 @@
   fb(K.shtTOff, -10, 10, 0.1, DEG + 'C'); fb(K.shtHOff, -30, 30, 0.1, '%');
   fb(K.mqTOff, -10, 10, 0.1, DEG + 'C'); fb(K.mqHOff, -30, 30, 0.1, '%');
   fb(K.mqPort, 1, 65535, 1, ''); fb(K.tuneRise, 1, 24, 1, 'h'); fb(K.tuneFall, 1, 24, 1, 'h'); fb(K.tuneCyc, 1, 5, 1, ''); fb(K.mqInterval, 5, 3600, 5, 's'); fb(K.ecoHttpPort, 1, 65535, 1, ''); fb(K.srvPort, 1, 65535, 1, ''); fb(K.flowMin, 10, 80, 1, DEG + 'C'); fb(K.flowMax, 20, 90, 1, DEG + 'C');
+  fb(K.otMember, 0, 255, 1, ''); fb(K.otFlags, 0, 255, 1, ''); fb(K.otMaxMod, 0, 100, 1, '%');
   var FB_OPTIONS = {};
   FB_OPTIONS[K.mode] = ['Heating', 'Cooling'];
   FB_OPTIONS[K.spMode] = ['Manual', 'Schedule'];
+  FB_OPTIONS[K.otDisabling] = ['Disable circuit only', 'Set the target temperature to 0',
+    'Disable circuit and set the target temperature to 0'];
   var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   var SCHED = DAYS.map(function (d) { return 'text/schedule_' + d.toLowerCase(); });
   FB_OPTIONS[K.algo] = ['Hysteresis', 'PID'];
@@ -630,7 +641,7 @@
     var banners = h('div', { class: 'banners' });
     page.appendChild(banners);
     watch([K.fault, K.active, K.status, K.tune, K.mqStatus, K.mqEnabled, K.enabled, K.overheat, K.devT, K.shtT, K.source, K.srvOn, K.srvStatus,
-      K.output, K.otStatus, K.otFault, K.mode, '_conn'], function () {
+      K.output, K.otStatus, K.otFault, K.otNotice, K.mode, '_conn'], function () {
       banners.innerHTML = '';
       function b(kind, icon, title, text) {
         banners.appendChild(h('div', { class: 'banner ' + kind, html: svg(icon) }, h('div', null, h('b', { text: title }), text)));
@@ -653,6 +664,7 @@
       if (isOt() && str(K.otStatus) === 'No response from the boiler') b('warn', 'flame', 'OpenTherm: no response',
         'The boiler does not answer on the OpenTherm line: check the adapter and its two wires to the boiler.');
       if (isOt() && bool(K.otFault) && !otSilent()) b('fault', 'flame', 'Boiler fault', 'The boiler reports a fault: see its display.');
+      if (isOt() && str(K.otNotice)) b('info', 'flame', 'OpenTherm notice', str(K.otNotice));
       if (isOt() && str(K.mode) === 'Cooling') b('info', 'flame', 'OpenTherm heats only',
         'In Cooling mode the boiler gets no heat request: choose Heating, or another output.');
     });
@@ -1206,7 +1218,49 @@
         if (f === null) return null;
         return f + (bool(K.otCh) ? ' \u00b7 heating' : '') + (bool(K.otDhw) ? ' \u00b7 hot water' : '');
       }),
-      readout([K.otFault, K.otStatus], 'Boiler fault', function () { return yesNo(K.otFault, 'YES \u2014 see the boiler display', 'no'); })));
+      readout([K.otFault, K.otStatus], 'Boiler fault', function () { return yesNo(K.otFault, 'YES \u2014 see the boiler display', 'no'); }),
+      onlyIf(readout([K.otMaxCh], 'Boiler maximum', function () { var m = num(K.otMaxCh); return isNaN(m) ? null : m.toFixed(0) + ' ' + DEG + 'C'; },
+        'Maximum flow setpoint set on the boiler (OpenTherm ID 57): above it the boiler does not heat the water, whatever the thermostat asks.'),
+        K.otMaxCh),
+      onlyIf(readout([K.otNotice], 'Notice', function () { return str(K.otNotice) || null; },
+        'What the boiler does differently from what the thermostat asks.'), [K.otNotice], function () { return !!str(K.otNotice); }),
+      onlyIf(readout([K.otReq, K.otMiss, K.otGap], 'Link', function () {
+        var r = num(K.otReq), m = num(K.otMiss), g = num(K.otGap);
+        if (isNaN(r)) return null;
+        return r.toFixed(0) + ' sent \u00b7 ' + (isNaN(m) ? '--' : m.toFixed(0)) + ' missed \u00b7 ' + (isNaN(g) ? '--' : g.toFixed(1) + ' s');
+      }, 'Requests sent since the last restart, how many got no answer, and the longest gap between two status answers ' +
+        'in the last minutes. A gap well above 1 s, or answers that keep missing, are worth a report.'), K.otReq)));
+    // boiler compatibility: the options of the OTGateway project, same names and meanings, so that its
+    // list of boilers can be followed as it is (README, "Boiler compatibility")
+    c11.appendChild(onlyIf(h('div', { class: 'sub-title', text: 'Boiler compatibility (OTGateway options)' }), K.otImmergas));
+    c11.appendChild(onlyIf(h('p', { class: 'desc', html: 'Same names and meanings as in the OTGateway project, so that the settings ' +
+      'its users found for each boiler can be copied here; the README lists them by make and model. All off by default: ' +
+      'change them only if the boiler needs it.' }), K.otImmergas));
+    var otOpt = function (k, label, help) { return onlyIf(switchField(k, label, help), k); };
+    c11.appendChild(h('div', { class: 'fields' },
+      onlyIf(selectField(K.otDisabling, 'Circuit disabling action', 'What the boiler receives when the heating stops. ' +
+        '<b>Disable circuit and set the target temperature to 0</b>: the usual way. <b>Set the target temperature to 0</b>: the ' +
+        'heating stays enabled and the burner stops on the setpoint, for boilers that stop the pump at once when the heating ' +
+        'is disabled (if the boiler refuses the 0, the heating is disabled anyway). <b>Disable circuit only</b>: the last flow ' +
+        'setpoint stays.'), K.otDisabling),
+      otOpt(K.otImmergas, 'Fix for Immergas boilers', '0xCA in the low byte of the status request, as some Immergas boilers want.'),
+      otOpt(K.otSummer, 'Summer/winter mode', 'Summer/winter flag of the status request (bit 5) always on.'),
+      otOpt(K.otSummerHeat, 'Heating state as summer/winter mode', 'The flag follows the heating: on while the heating is off ' +
+        '(with <b>Summer/winter mode</b> also on: on while heating).'),
+      otOpt(K.otDhwBlock, 'DHW blocking', 'Hot water blocking flag of the status request (bit 6).'),
+      otOpt(K.otCh2Always, 'CH2 always enabled', 'Second heating circuit always enabled (bit 4 of the status request).'),
+      otOpt(K.otCh2Heat, 'Duplicate heating to CH2', 'The second circuit gets the same heat request and flow setpoint ' +
+        '(OpenTherm ID 8), for boilers that heat on it.'),
+      otOpt(K.otSyncMax, 'Sync max heating temp with target temp', 'The maximum flow setpoint of the boiler (ID 57) is written ' +
+        'equal to the flow setpoint. The boiler may keep it in its memory: only if it needs it.'),
+      onlyIf(numberField(K.otMember, 'Master member ID', 'MemberID code sent to the boiler (OpenTherm ID 2). <b>0</b> = not sent.'),
+        K.otMember),
+      onlyIf(numberField(K.otFlags, 'Master flags', 'Flags sent with the Master member ID. <b>0</b> = those reported by the boiler.'),
+        K.otFlags),
+      onlyIf(readout([K.otBoilerMember], 'Boiler member ID', function () { var m = num(K.otBoilerMember); return isNaN(m) ? null : m.toFixed(0); },
+        'Reported by the boiler (OpenTherm ID 3). OTGateway sends this code back when its Master member ID is 0.'), K.otBoilerMember),
+      onlyIf(numberField(K.otMaxMod, 'Max modulation level', 'Highest burner power the boiler may use, in % (OpenTherm ID 14). ' +
+        '<b>0</b> = not sent: the boiler keeps its own setting.'), K.otMaxMod)));
     grid.appendChild(onlyIf(c11, [K.output, K.otStatus], function () { return has(K.otStatus) && isOt(); }));
 
     // ---- schedule and clock
@@ -1282,7 +1336,9 @@
       K.source, K.mqTimeout, K.shtTOff, K.shtHOff, K.mqTOff, K.mqHOff, K.alt, K.slLocal, K.slMqtt, K.sensTopic,
       K.ecoTopic, K.ecoSensor, K.ecoPres, K.ecoHttpPort, K.ecoHttp,
       K.broker, K.mqPort, K.user, K.security, K.mqVerify, K.clientId, K.prefix, K.mqInterval, K.mqRetain, K.mqEnabled,
-      K.srvPort, K.srvUser, K.srvOn, K.relayInv, K.flowMin, K.flowMax, K.swMode, K.led, K.enabled]);
+      K.srvPort, K.srvUser, K.srvOn, K.relayInv, K.flowMin, K.flowMax, K.otDisabling, K.otImmergas, K.otSummer, K.otSummerHeat, K.otDhwBlock,
+      K.otCh2Always, K.otCh2Heat, K.otSyncMax, K.otMember, K.otFlags, K.otMaxMod,
+      K.swMode, K.led, K.enabled]);
     var BK_IDENTITY = [K.clientId, K.prefix, K.srvOn];          // restored only on the same thermostat
     var bkNames = {};
     Object.keys(K).forEach(function (n) { bkNames[K[n]] = n; });

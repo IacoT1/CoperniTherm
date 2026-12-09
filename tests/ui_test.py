@@ -332,6 +332,60 @@ with sync_playwright() as p:
     server_set("binary_sensor/boiler_fault", True); time.sleep(0.4)
     check("Boiler fault" in page.text_content(".banners"), "banner: boiler fault")
     server_set("binary_sensor/boiler_fault", False)
+    # boiler compatibility, notice and link counters (tstat::OtGuard)
+    server_set("text_sensor/opentherm_status", "Connected, flame on")
+    server_set("sensor/boiler_maximum_flow_setpoint", 55)
+    server_set("sensor/opentherm_requests", 1234)
+    server_set("sensor/opentherm_missed_answers", 3)
+    server_set("sensor/opentherm_longest_status_gap", 1.1)
+    time.sleep(0.4)
+    ot = otcard.inner_text()
+    check("55 " in otcard.locator(".field:has(.fl:text-is('Boiler maximum')) .readout").inner_text(), "boiler maximum shown")
+    link = otcard.locator(".field:has(.fl:text-is('Link')) .readout").inner_text()
+    check("1234 sent" in link and "3 missed" in link and "1.1 s" in link, "link counters shown")
+    notice = otcard.locator(".field:has(.fl:text-is('Notice'))")
+    check(not notice.is_visible() and "OpenTherm notice" not in page.text_content(".banners"), "no notice: nothing shown")
+    server_set("text_sensor/opentherm_notice", "The boiler accepts 50.0 °C instead of 60.0 °C."); time.sleep(0.4)
+    check(notice.is_visible() and "accepts 50.0" in notice.inner_text(), "notice shown in the boiler card")
+    check("OpenTherm notice" in page.text_content(".banners"), "banner: OpenTherm notice")
+    server_set("text_sensor/opentherm_notice", ""); time.sleep(0.4)
+    check("OpenTherm notice" not in page.text_content(".banners"), "notice cleared: banner gone")
+    check("Boiler compatibility (OTGateway options)" in otcard.text_content(), "compatibility section shown")
+    labels = ["Circuit disabling action", "Fix for Immergas boilers", "Summer/winter mode", "Heating state as summer/winter mode",
+              "DHW blocking", "CH2 always enabled", "Duplicate heating to CH2", "Sync max heating temp with target temp",
+              "Master member ID", "Master flags", "Max modulation level"]
+    missing = [l for l in labels if not otcard.locator(f".field:has(.fl:text-is('{l}'))").first.is_visible()]
+    check(not missing, "every OTGateway option shown with its name (missing: %r)" % missing)
+    imm = otcard.locator(".field:has(.fl:text-is('Fix for Immergas boilers'))")
+    imm.locator(".toggle").click(); time.sleep(0.5)
+    check(any("immergas" in urllib.parse.unquote(l["path"]).lower() and l["path"].endswith("turn_on") and l["matched"]
+              for l in server_log()), "Fix for Immergas boilers turn_on POST")
+    sw = otcard.locator(".field:has(.fl:text-is('Heating state as summer/winter mode'))")
+    sw.locator(".toggle").click(); time.sleep(0.5)
+    check(any("heating_state" in urllib.parse.unquote(l["path"]).lower().replace(" ", "_") and l["path"].endswith("turn_on")
+              and l["matched"] for l in server_log()), "Heating state as summer/winter mode turn_on POST")
+    otcard.locator(".field:has(.fl:text-is('Circuit disabling action')) select").select_option("Set the target temperature to 0")
+    time.sleep(0.5)
+    check(any(l["params"].get("option") == "Set the target temperature to 0" and l["matched"] for l in server_log()),
+          "circuit disabling action POST")
+    mid = otcard.locator(".field:has(.fl:text-is('Master member ID')) input")
+    mid.fill("11"); mid.press("Enter"); time.sleep(0.5)
+    check(any("member" in urllib.parse.unquote(l["path"]).lower() and l["params"].get("value") == "11" and l["matched"]
+              for l in server_log()), "member ID POST 11")
+    mm = otcard.locator(".field:has(.fl:text-is('Max modulation level')) input")
+    mm.fill("150"); mm.press("Enter"); time.sleep(0.5)
+    check(any("modulation" in urllib.parse.unquote(l["path"]).lower() and l["params"].get("value") == "100" and l["matched"]
+              for l in server_log()), "max modulation level clamped to 100 and POSTed")
+    bm = otcard.locator(".field:has(.fl:text-is('Boiler member ID'))")
+    check(not bm.is_visible() or bm.locator(".readout").inner_text().strip() == "--", "boiler member ID empty until read")
+    server_set("sensor/boiler_member_id", 11); time.sleep(0.4)
+    check(bm.locator(".readout").inner_text().strip() == "11", "boiler member ID shown")
+    if MODE == "object_id":
+        otcard.screenshot(path="/tmp/ot_card_compat.png")
+    imm.locator(".toggle").click(); sw.locator(".toggle").click(); time.sleep(0.4)
+    server_set("select/opentherm_circuit_disabling_action", "Disable circuit and set the target temperature to 0")
+    server_set("number/opentherm_master_member_id", 0)
+    server_set("number/opentherm_max_modulation_level", 0)
     server_set("select/operating_mode", "Cooling"); time.sleep(0.4)
     check("OpenTherm heats only" in page.text_content(".banners"), "banner: OpenTherm in Cooling mode")
     server_set("select/operating_mode", "Heating"); time.sleep(0.4)
@@ -425,7 +479,7 @@ with sync_playwright() as p:
 
     # firmware version in the System card: project version, then the ESPHome version
     sysc = page.locator(".card:has(h2:text-is('System'))").inner_text()
-    check("1.12.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("1.13.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
 
     # settings backup: download, change some values, restore
     bk = page.locator(".card:has(h2:text-is('Settings backup'))")
@@ -441,7 +495,7 @@ with sync_playwright() as p:
     check(len(bkp.get("profiles", {})) == 3 and (bkp.get("active_profile") or {}).get("n") == 3,
           "backup: the three control profiles and the active one saved")
     check("pass" not in st and "srvPass" not in st, "backup: no passwords in the file")
-    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.12.0", "backup: device identity")
+    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.0", "backup: device identity")
     orig_sp, orig_mon = st["sp"], st["schedule_1"]
     server_set("number/setpoint", 25.5)
     server_set("text/schedule_monday", ",".join(["18.0"] * 24))

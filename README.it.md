@@ -49,7 +49,7 @@ Il proprietario del progetto considera l'intelligenza artificiale una *rivoluzio
 - **Pressione al livello del mare** (opzionale): con l'*Altitude* impostata, la pressione assoluta del QMP6988 e/o quella ricevuta via MQTT può essere ridotta al livello del mare, con due interruttori separati (*Settings → Temperature source → Atmospheric pressure*).
 - **Programma settimanale (crono)**: un setpoint per ogni ora dei 7 giorni, con modo *Manual* / *Schedule*; ora da NTP (server scelto nella WebUI) o, in mancanza, dal gateway Ecowitt; vedi [Programma settimanale](#programma-settimanale).
 - **Controllo**: isteresi (passo 0,1 °C) oppure **PID** con relè a modulazione temporale e **auto-tune** (metodo a relè, regole Ziegler-Nichols / Tyreus-Luyben / No overshoot).
-- **OpenTherm** per le caldaie modulanti: con un adattatore OpenTherm il PID calcola la **temperatura di mandata** e la invia alla caldaia, invece di accenderla e spegnerla; la WebUI mostra mandata, ritorno, modulazione, fiamma e guasti letti dalla caldaia. Per il funzionamento ON/OFF resta il relè. Vedi [OpenTherm](#opentherm-caldaie-modulanti).
+- **OpenTherm** per le caldaie modulanti: con un adattatore OpenTherm il PID calcola la **temperatura di mandata** e la invia alla caldaia, invece di accenderla e spegnerla; la WebUI mostra mandata, ritorno, modulazione, fiamma e guasti letti dalla caldaia. Le opzioni di compatibilità hanno i nomi e i significati del progetto OTGateway, così le impostazioni trovate dai suoi utenti per molte caldaie si possono copiare ([Compatibilità delle caldaie](#compatibilità-delle-caldaie)). Per il funzionamento ON/OFF resta il relè. Vedi [OpenTherm](#opentherm-caldaie-modulanti).
 - **Profili di regolazione** *Heat pump*, *Boiler* e *Custom*: ognuno ha i suoi parametri di regolazione e la sua **uscita** (relè, MQTT, entrambi oppure OpenTherm), vedi [Profili di regolazione](#profili-di-regolazione).
 - **Riscaldamento o raffreddamento** selezionabile.
 - **Fail-safe**: con qualsiasi guasto dei sensori di temperatura il relè viene forzato OFF (la pressione è solo informativa). Sulla Shelly anche in caso di surriscaldamento interno (NTC sulla Gen3, temperatura del chip sulla Gen4).
@@ -115,7 +115,7 @@ Se rosso e verde del LED risultano invertiti, cambiare `status_led_channel_color
 2. Primo flash via USB: `esphome run smart-thermostat.yaml` oppure `esphome run thermostat-m5.yaml` (per la Shelly vedi [Versione Shelly 1 Gen3](#versione-shelly-1-gen3) e [Versione Shelly 1 Gen4](#versione-shelly-1-gen4)). Sulla scheda ESP32-S3, se la porta non viene vista, tenere premuto BOOT mentre si collega il cavo; sull'AtomS3 Lite tenere premuto il tasto di reset laterale per circa 2 secondi (si accende un LED verde interno).
 3. Aggiornamenti successivi: OTA dalla dashboard/CLI, cifrati con la stessa chiave dell'API del progetto (`ota: encryption:`). Senza quella chiave restano l'upload dalla WebUI (punto 4) e il flash via USB.
 4. Oppure dalla WebUI: *Settings → Firmware update*. Il file si ottiene dalla dashboard ESPHome con *Install → Manual download → OTA format* (`.ota.bin`, non l'immagine *factory*); da riga di comando, `esphome upload <file>.yaml --ota-platform web_server`. Durante l'aggiornamento il relè è OFF; le impostazioni restano; a fine aggiornamento la pagina si ricarica da sola quando il dispositivo risponde di nuovo.
-   La versione del firmware (ad esempio `1.12.0`) si legge in *Settings → System → Firmware*, seguita dalla versione di ESPHome usata per compilarlo, nell'entità *Firmware version* di Home Assistant e nella chiave `firmware` di `<prefix>/config`.
+   La versione del firmware (ad esempio `1.13.0`) si legge in *Settings → System → Firmware*, seguita dalla versione di ESPHome usata per compilarlo, nell'entità *Firmware version* di Home Assistant e nella chiave `firmware` di `<prefix>/config`.
    **Sicurezza**: l'upload via web non è coperto dalla cifratura dell'OTA nativo, quindi chiunque sulla LAN può caricare un firmware. Se la rete non è fidata, attivare `auth:` sotto `web_server:` (utente e password per tutta la WebUI) oppure eliminare `- platform: web_server` sotto `ota:`. Per lo stesso motivo in compilazione ESPHome può mostrare un avviso informativo.
 
 Il nome del dispositivo riceve il suffisso MAC (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), utile con più termostati. In Home Assistant ogni progetto chiede la propria chiave: `api_encryption_key` per Smart Thermostat, `api_encryption_key_m5` per Thermostat-M5, `api_encryption_key_shelly` per Thermostat-Shelly1G3 e Thermostat-Shelly1G4 (se si usa un `secrets.yaml` proprio, aggiungere questa chiave).
@@ -259,7 +259,15 @@ Differenze rispetto alla Gen3:
 
 ## Log e usura della flash
 
-I log non vengono mai scritti nella flash: vanno solo alla porta USB, alla WebUI (*Settings → Logs*, conservati nel browser) e ai log di Home Assistant/ESPHome quando qualcuno li apre. Nella flash (partizione NVS) finiscono soltanto le impostazioni e le credenziali WiFi: ESPHome le salva al massimo una volta al minuto (`preferences: flash_write_interval`, default 1 min), solo se sono cambiate, e la NVS distribuisce le scritture su più settori. Letture dei sensori, stato del relè, LED e valori pubblicati su MQTT restano in RAM.
+I log non vengono mai scritti nella flash: vanno solo alla porta USB, alla WebUI (*Settings → Logs*, conservati nel browser) e ai log di Home Assistant/ESPHome quando qualcuno li apre. Nella flash (partizione NVS) finiscono soltanto le impostazioni e le credenziali WiFi, e per farla durare:
+
+- un'impostazione viene scritta solo quando il suo valore cambia, mai per una semplice ripetizione;
+- le modifiche vengono raccolte e scritte al massimo una volta ogni **10 minuti** (`preferences: flash_write_interval: 10min`; il valore predefinito di ESPHome è 1 minuto): un valore cambiato più volte in quel tempo, per esempio il setpoint spostato con la ghiera, viene scritto una volta sola;
+- un riavvio, un aggiornamento del firmware o il pulsante *Restart* scrivono subito le modifiche in sospeso, quindi solo un'interruzione di corrente entro 10 minuti da una modifica può farla perdere;
+- la NVS distribuisce le scritture sui settori della sua partizione (wear levelling);
+- letture dei sensori, stato del relè, LED, valori, contatori e avvisi OpenTherm e tutto ciò che viene pubblicato su MQTT restano in RAM.
+
+I contatori del collegamento OpenTherm (*OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap*, *Boiler member ID*) vengono pubblicati al massimo una volta al minuto e solo quando cambiano; in Home Assistant sono **disattivati di serie**, così il suo registro non continua a scriverli sul disco (spesso una scheda SD) se non li attivi tu. La WebUI li mostra sempre.
 
 ## Logica di controllo
 
@@ -340,13 +348,13 @@ I collegamenti sono **incrociati**: OUT dell'adattatore all'ingresso del termost
 
 1. *Settings → Thermostat → Output* = **OpenTherm** nel profilo che comanda la caldaia (ad esempio *Boiler*). L'algoritmo passa a **PID** e ci resta finché l'uscita è OpenTherm (se si sceglie *Hysteresis*, il selettore torna su PID entro un secondo).
 2. *Flow temperature minimum* / *maximum* (*Settings → Thermostat*, chiavi `flow_min` / `flow_max`, default 30 / 60 °C, comuni ai tre profili): uscita PID 0 % = minimo, 100 % = massimo, a passi di 0,1 °C. Come riferimento: circa 40 °C di massimo per i pannelli radianti (comunque entro il limite del massetto), 60–70 °C per i radiatori. Vale anche il limite impostato sulla caldaia.
-3. Senza richiesta di calore (uscita PID sotto lo 0,2 %; riparte sopra l'1 %) il termostato invia mandata **0** e disabilita il riscaldamento: la caldaia si ferma. Lo stesso con il termostato spento, guasto del sensore, aggiornamento firmware, reset, protezione termica (Shelly) e in modo *Cooling*: OpenTherm comanda solo il **riscaldamento** (la WebUI lo segnala con un avviso).
+3. Senza richiesta di calore (uscita PID sotto lo 0,2 %; riparte sopra l'1 %) il termostato invia mandata **0** e disabilita il riscaldamento: la caldaia si ferma (altri modi di fermarla: *Circuit disabling action* in [Compatibilità delle caldaie](#compatibilità-delle-caldaie)). Lo stesso con il termostato spento, guasto del sensore, aggiornamento firmware, reset, protezione termica (Shelly) e in modo *Cooling*: OpenTherm comanda solo il **riscaldamento** (la WebUI lo segnala con un avviso).
 4. I *Minimum on / off time* del profilo valgono anche qui, sull'abilitazione del riscaldamento; il *PID cycle time* non si usa.
 5. **Auto-tune**: la prova a relè accende la caldaia alla mandata massima e la spegne, poi calcola Kp / Ki / Kd. I parametri dipendono dall'intervallo minimo–massimo: se lo si cambia di molto, conviene ripetere l'auto-tune.
 6. **Acqua calda sanitaria**: resta gestita dalla caldaia con le sue impostazioni (il termostato la lascia sempre abilitata).
 7. Il relè resta aperto e il topic `<prefix>/relay` resta `OFF`; *Output active* e `demand` indicano la richiesta di calore.
 
-Senza adattatore, o con un'altra uscita, il componente continua a interrogare la linea senza ricevere risposta: nessun effetto sul resto del termostato, e il log del componente è limitato agli errori (`logs: opentherm: ERROR`). Una lettura che la caldaia non supporta (risposta *Unknown-DataId* o *Data-Invalid*) non viene pubblicata, quindi il suo campo resta vuoto invece di mostrare un valore senza senso. Se la caldaia non risponde per 30 s, mandata, ritorno, modulazione, fiamma e guasto diventano sconosciuti (vuoti nella WebUI, `unknown` in Home Assistant, `null` su MQTT) finché non risponde di nuovo, così i valori vecchi non vengono mai mostrati come attuali.
+Senza adattatore, o con un'altra uscita, il componente continua a interrogare la linea senza ricevere risposta: nessun effetto sul resto del termostato, e il log del componente è limitato agli errori (`logs: opentherm: ERROR`). Una lettura che la caldaia non supporta (risposta *Unknown-DataId* o *Data-Invalid*, oppure una mandata di 0 °C) non viene pubblicata, quindi il suo campo resta vuoto invece di mostrare un valore senza senso; una lettura a cui la caldaia non risponde affatto viene esclusa dopo qualche tentativo, così non può fermare gli altri messaggi (vedi [Compatibilità delle caldaie](#compatibilità-delle-caldaie)). Se la caldaia non risponde per 30 s, mandata, ritorno, modulazione, fiamma e guasto diventano sconosciuti (vuoti nella WebUI, `unknown` in Home Assistant, `null` su MQTT) finché non risponde di nuovo, così i valori vecchi non vengono mai mostrati come attuali.
 
 ### Stato e letture
 
@@ -359,10 +367,116 @@ Senza adattatore, o con un'altra uscita, il componente continua a interrogare la
 | *Boiler flow temperature* / *Boiler return temperature* | mandata e ritorno misurati dalla caldaia |
 | *Boiler modulation* | livello di modulazione della fiamma (%) |
 | *Boiler flame*, *Boiler heating*, *Boiler hot water*, *Boiler fault* | stato del bruciatore, riscaldamento e acqua calda in corso, guasto segnalato dalla caldaia |
+| *Boiler maximum flow setpoint* | mandata massima impostata sulla caldaia (OpenTherm ID 57), vuota se la caldaia non la comunica |
+| *OpenTherm notice* | cosa fa la caldaia di diverso da quello che le viene chiesto: un setpoint di mandata che rifiuta o cambia, un massimo sotto *Flow temperature maximum*, una lettura a cui non risponde mai (vuoto = niente da segnalare); compare anche come avviso nella Home |
+| *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | contatori del collegamento dall'ultimo riavvio: richieste inviate, richieste senza risposta, pausa più lunga tra due risposte di stato negli ultimi minuti (normalmente circa 1 s); disattivati di serie in Home Assistant |
+| *Boiler member ID* | codice MemberID comunicato dalla caldaia (OpenTherm ID 3); disattivato di serie in Home Assistant |
 
 La Home mostra la mandata nel riquadro *Output* (`OpenTherm · flow 44.5 °C · flame on`) e un avviso se la caldaia non risponde o segnala un guasto; con un guasto della caldaia il LED della Shelly lampeggia veloce.
 
-MQTT: in `<prefix>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`; gli stessi su `<prefix>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`.
+MQTT: in `<prefix>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; gli stessi su `<prefix>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}` e le opzioni di compatibilità qui sotto (`{"ot_immergas_fix":true}`, …).
+
+### Compatibilità delle caldaie
+
+OpenTherm è uno standard, ma non tutte le caldaie lo leggono allo stesso modo. Il progetto **OTGateway** ([github.com/Laxilef/OTGateway](https://github.com/Laxilef/OTGateway)), un gateway OpenTherm usato da anni con molte caldaie, ha raccolto quello che hanno scoperto i suoi utenti e tiene un [elenco di caldaie](https://github.com/Laxilef/OTGateway/wiki/Boilers) con le impostazioni che ognuna ha richiesto. CoperniTherm ne ha tratto due cose: alcune misure sempre attive nel firmware, e opzioni di compatibilità con **gli stessi nomi e significati di OTGateway**, così un'impostazione segnalata lì si può copiare qui. Il codice è scritto da zero: OTGateway è distribuito con licenza GPL-3.0, CoperniTherm con licenza MIT, e nessuna riga di OTGateway è usata.
+
+#### Misure sempre attive
+
+| Problema | Cosa fa il firmware |
+|---|---|
+| Una caldaia che non risponde mai a un messaggio (invece di rispondere *Unknown-DataId*) fermerebbe tutti gli altri: il componente OpenTherm di ESPHome rimanda lo stesso messaggio finché non riceve risposta, quindi stato e setpoint di mandata non arriverebbero più alla caldaia | dopo due tentativi senza risposta il termostato invia al suo posto una richiesta di stato, così il ciclo prosegue; una lettura saltata tre volte di fila viene esclusa per 10 minuti e il suo campo resta vuoto; stato e setpoint di mandata non vengono mai esclusi |
+| Un setpoint di mandata che la caldaia rifiuta o cambia in un altro valore (fuori dal suo campo) | la risposta della caldaia viene controllata a ogni messaggio: *OpenTherm notice* dice che cosa accetta al suo posto |
+| Una mandata massima impostata sulla caldaia (o sulla sua manopola) più bassa di *Flow temperature maximum*: la parte alta del campo del PID non serve a nulla | il massimo viene letto (ID 57) e confrontato: *OpenTherm notice* chiede di alzare il limite della caldaia o di abbassare *Flow temperature maximum* |
+| Una caldaia che continua a comunicare l'ultima modulazione a fiamma spenta, o 0 °C per un sensore che non ha | modulazione 0 a fiamma spenta; una mandata di 0 °C o meno non viene mostrata |
+| Problemi che si presentano solo ogni tanto | contatori del collegamento (*OpenTherm requests*, *missed answers*, *longest status gap*): utili in una segnalazione |
+| Dopo un raro errore interno il componente OpenTherm di ESPHome si ferma per sempre | se per 2 minuti non parte nessuna richiesta il termostato si riavvia da solo, così la caldaia torna a essere comandata |
+
+Su alcune caldaie **la manopola della temperatura di riscaldamento della caldaia è un limite rigido** (segnalato per la Ideal Logic Heat2): portala almeno a *Flow temperature maximum*, altrimenti la caldaia si ferma lì qualunque cosa chieda il termostato.
+
+#### Opzioni di compatibilità
+
+*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, visibili con l'uscita OpenTherm; i nomi sono quelli di OTGateway, nella versione italiana quelli della sua traduzione italiana. Sono tutte spente di serie: le richieste sono allora quelle della specifica OpenTherm.
+
+| Opzione (come in OTGateway) | Nella versione italiana | Che cosa cambia | Chiave MQTT `set` |
+|---|---|---|---|
+| *Circuit disabling action* | *Azione di disattivazione dei circuiti* | che cosa riceve la caldaia quando il riscaldamento si ferma: *Disable circuit and set the target temperature to 0* (predefinito), *Set the target temperature to 0* (riscaldamento lasciato abilitato, il bruciatore si ferma sul setpoint: per le caldaie che fermano subito la pompa quando il riscaldamento viene disabilitato; se la caldaia rifiuta lo 0 il riscaldamento viene comunque disabilitato e *OpenTherm notice* lo segnala), *Disable circuit only* (resta l'ultimo setpoint di mandata) | `ot_disabling_action`: `disable_and_zero` / `zero_setpoint` / `disable` |
+| *Fix for Immergas boilers* | *Fix per caldaie Immergas* | 0xCA nel byte basso della richiesta di stato | `ot_immergas_fix` |
+| *Summer/winter mode* | *Modalità estate/inverno* | flag estate/inverno della richiesta di stato (bit 5) acceso | `ot_summer_winter_mode` |
+| *Heating state as summer/winter mode* | *Stato di riscaldamento come modalità estate/inverno* | il flag segue il riscaldamento: acceso mentre il riscaldamento è spento (con anche *Summer/winter mode*: acceso mentre riscalda) | `ot_heating_state_as_summer_winter` |
+| *DHW blocking* | *Bloccare ACS* | flag di blocco dell'acqua calda della richiesta di stato (bit 6) acceso | `ot_dhw_blocking` |
+| *CH2 always enabled* | *CH2 sempre abilitato* | secondo circuito di riscaldamento sempre abilitato (bit 4) | `ot_ch2_always_enabled` |
+| *Duplicate heating to CH2* | *Riproduci riscaldamento su CH2* | il secondo circuito riceve la stessa richiesta di calore e lo stesso setpoint di mandata (ID 8) | `ot_duplicate_heating_to_ch2` |
+| *Sync max heating temp with target temp* | *Sincronizza la temperatura massima di riscaldamento con la temperatura target* | la mandata massima della caldaia (ID 57) viene scritta uguale al setpoint di mandata; la caldaia può conservarla nella sua memoria, quindi solo se la caldaia ne ha bisogno | `ot_sync_max_temp` |
+| *Master member ID* | *Master member ID* | codice MemberID inviato alla caldaia (ID 2); 0 = non inviato | `ot_member_id` (0–255) |
+| *Master flags* | *Master flags* | flag inviati con il Master member ID; 0 = quelli comunicati dalla caldaia | `ot_master_flags` (0–255) |
+| *Max modulation level* | *Max livello modulazione* | potenza massima del bruciatore che la caldaia può usare, in % (ID 14); 0 = non inviato, la caldaia mantiene la propria | `ot_max_modulation` (0–100) |
+
+#### Prima di cambiare qualcosa
+
+Le impostazioni dell'elenco qui sotto sono state trovate da utenti di OTGateway, alcune anni fa, su caldaie con una certa scheda di controllo e un certo firmware: il produttore può averli cambiati entrambi, e lo stesso modello oggi può funzionare con le richieste standard. Quindi:
+
+1. parti con **tutte le opzioni spente** (il valore predefinito) e controlla che la caldaia riscaldi, si fermi e moduli;
+2. cambia qualcosa **solo se la caldaia mostra un problema**, e solo l'impostazione indicata per il tuo modello;
+3. un'impostazione alla volta, controllando *OpenTherm status*, *OpenTherm notice* e i contatori del collegamento dopo ogni modifica;
+4. se la modifica non aiuta, rimettila com'era: un'impostazione che non serve può far funzionare peggio un'altra caldaia.
+
+| Che cosa fa la caldaia | Che cosa provare (solo se succede) |
+|---|---|
+| Risponde (stato *Connected*) ma non riscalda, anche se *Flow setpoint* è sopra 0 | le impostazioni del tuo modello nell'elenco; se non c'è: *Summer/winter mode*, oppure *Heating state as summer/winter mode*; poi *CH2 always enabled* o *Duplicate heating to CH2* |
+| Caldaia Immergas che non risponde o ignora le richieste | *Fix for Immergas boilers* |
+| Quando il riscaldamento si ferma, la pompa si ferma subito (niente post-circolazione) | *Circuit disabling action* = *Set the target temperature to 0* |
+| La caldaia è nell'elenco con un member ID | *Master member ID* con quel numero |
+| Problemi con l'acqua calda su una caldaia dell'elenco che cita *DHW blocking* | *DHW blocking* come indicato per il modello |
+| *OpenTherm notice*: la caldaia accetta un altro setpoint di mandata | porta *Flow temperature minimum* / *maximum* dentro il campo della caldaia |
+| *OpenTherm notice*: massimo della caldaia sotto *Flow temperature maximum* | alza il massimo sulla caldaia (pannello o manopola), oppure abbassa *Flow temperature maximum*; *Sync max heating temp with target temp* solo se la caldaia non si può impostare in altro modo |
+| *OpenTherm notice*: nessuna risposta a un Data-ID | niente da fare: quella lettura resta vuota; una segnalazione è benvenuta |
+
+#### Caldaie segnalate dagli utenti di OTGateway
+
+Dall'[elenco di OTGateway](https://github.com/Laxilef/OTGateway/wiki/Boilers) (dicembre 2026), tradotto nelle impostazioni di CoperniTherm. Sono segnalazioni di utenti di OTGateway, **non prove fatte con CoperniTherm**, e le impostazioni valgono **solo se la tua caldaia mostra il problema** (vedi sopra). "Non comunicate" elenca le letture che la caldaia non forniva: i loro campi restano vuoti, niente da impostare.
+
+| Marca | Modello | Da impostare in CoperniTherm, solo se serve | Note |
+|---|---|---|---|
+| Baxi | LUNA Duo-tec E 24 | *CH2 always enabled* (solo con il parametro di caldaia P67 = 02), *Heating state as summer/winter mode* | |
+| Baxi | Luna Duo-Tec 1.24 | *CH2 always enabled* (con i parametri di caldaia P67 = 0 e P10 = 0) | |
+| Baxi | AMPERA, AMPERA Pro | *Master member ID* = 4 | OTGateway richiede anche *Ignore diag state*: qui non serve (CoperniTherm non usa il flag diagnostico). Non comunicate: pressione, temperatura fumi e ritorno |
+| Baxi | Slim 1.620 IN | Scheda Bertelli: *Heating state as summer/winter mode*. Qualsiasi scheda senza bollitore ad accumulo indiretto: *DHW blocking* (con il bollitore resta spento) | Scheda Siemens: nessuna opzione. Pressione e flusso ACS non comunicati. Problema segnalato: su alcune schede Bertelli (2023–2024) la caldaia si blocca quando parte il ciclo settimanale antilegionella |
+| Baxi | LUNA-3 COMFORT | nessuna disponibile | gli utenti di OTGateway attivano *Duplicate DHW to CH2*, che riguarda la temperatura dell'acqua calda: CoperniTherm lascia l'acqua calda alla caldaia |
+| Baxi | ECO Four 24 F | nessuna | modulazione solo durante l'acqua calda; pressione e flusso ACS non comunicati |
+| Baxi | ECO-4s | nessuna; lascia *Max modulation level* a 0 | ID 14 non supportato; flusso ACS non comunicato |
+| Beretta | MyNute X 20 R.S.I., MyNute X 30 R.S.I. | nessuna: *Summer/winter mode* deve restare spento | velocità ventilatore, flusso ACS, CO2 fumi non comunicati |
+| De Dietrich | PMC-M 24/28MI PLUS | *Master member ID* = 11, *Summer/winter mode*; *CH2 always enabled* spento | pressione, flusso ACS, temperatura fumi non comunicati |
+| De Dietrich | MS 24 FF | nessuna | il flag diagnostico è sempre acceso (qui nessun effetto); codice di guasto non comunicato |
+| Ferroli | DOMIcompact C 24 (scheda MF08FA) | *Master member ID* = 211 | pressione non comunicata |
+| Ferroli | Divatech D C24 | *Summer/winter mode* | modulazione non comunicata |
+| Ideal | Logic Heat2 H18 | nessuna | il regolatore di temperatura della caldaia è un limite rigido: portalo almeno a *Flow temperature maximum* |
+| Ideal | Logic C30 | nessuna; lascia *Max modulation level* a 0 | ID 14, temperatura fumi e pressione non supportati |
+| Immergas | Nike Mythos 24, Victrix Zeus 25 | *Fix for Immergas boilers* | Victrix Zeus: flusso ACS non comunicato |
+| Immergas | Eolo Mythos 24 4 R | *Fix for Immergas boilers*, *CH2 always enabled* | |
+| Intergas | Xtreme 36 | *Master member ID* = 173 | |
+| Italtherm | Time Max 30F | *Summer/winter mode* | pressione non comunicata |
+| ATAG | E325EC | *Master member ID* = 48, *Summer/winter mode* | |
+| Viessmann | Vitodens 100-W B1KC150 | *Summer/winter mode*, *Duplicate heating to CH2* | |
+| Viessmann | Vitodens 100-W B1HC042 | nessuna disponibile | gli utenti di OTGateway attivano *Duplicate DHW to CH2* (temperatura dell'acqua calda, qui lasciata alla caldaia) |
+| Warmhaus | Enerwa Plus | *Heating state as summer/winter mode* | |
+| Rinnai | M060SN | nessuna | gli utenti di OTGateway spengono *Get min/max temp from boiler*: CoperniTherm non legge quei limiti |
+| Termet | Gold Plus 2 | nessuna | problema segnalato: l'acqua calda non si può spegnere (CoperniTherm non la spegne mai) |
+
+Segnalate come funzionanti **con le impostazioni predefinite di OTGateway**: Baxi ECO Nova, NUVOLA Duo-tec HT 16, LUNA-3, Duo-tec Compact 24, ECO Life 1.24 F, Eco 5 Compact; Beretta MySmart 20 R.S.I.; Ferroli Kalis 24C, Atlas D Unit 30, Bluehelix Hitech RRT 28C / 24C, Fortuna F24, Bluehelix 25K50; Ideal Vogue Max 32; Intergas Kombi Kompakt; Remeha Calenta Ace 40C, Avanta Plus 28C; Viessmann Vitodens 0-50w; AEG GBA124; Termet Ecocondens Silver 35kW, RED by Termet; Radiant R2KA; Baltur Tesis 24; Navien NCB700; Buderus Logamax U072; Bosch GAZ 6000 W; Mizudo M24TH / M15TH; Vaillant hrSOLIDE VHR NL 18-22C; Nova Florida Delfis CTFS 24; Hoval Topgas Combi; EVAN EXPERT PLUS. Diverse non comunicano alcune letture (pressione, temperatura di ritorno o dei fumi, flusso ACS): quei campi restano vuoti.
+
+#### Differenze dalle impostazioni predefinite di OTGateway
+
+Le impostazioni predefinite di CoperniTherm seguono la specifica OpenTherm; quelle di OTGateway, con cui sono state provate le caldaie qui sopra, sono diverse in cinque punti. Se una caldaia segnalata come funzionante "con le impostazioni predefinite" qui non funziona, imposta questi punti come OTGateway, uno alla volta:
+
+| Impostazione | CoperniTherm | OTGateway |
+|---|---|---|
+| *CH2 always enabled* | spento | acceso |
+| *Max modulation level* | non inviato (0) | 100 %, sempre inviato |
+| *Sync max heating temp with target temp* | spento | acceso |
+| *Master member ID* 0 | ID 2 non inviato | rimanda il codice della caldaia: inserisci il valore mostrato in *Boiler member ID* |
+| *Get min/max temp from boiler* | non disponibile: il massimo (ID 57) viene solo letto e confrontato (*OpenTherm notice*) | i limiti della caldaia adattano il campo della temperatura di mandata |
+
+Opzioni di OTGateway non disponibili in CoperniTherm, perché il termostato comanda solo il riscaldamento e lascia l'acqua calda alla caldaia: *Duplicate DHW to CH2*, *DHW state as DHW blocking* (nessun effetto con l'acqua calda sempre abilitata), *Ignore diag state* (il flag diagnostico non viene usato), modalità OTC nativa, data e ora sulla caldaia, sblocco dei guasti dal termostato.
 
 ## Simulatore di caldaia OpenTherm (banco di prova)
 
@@ -445,7 +559,7 @@ Prefisso di default: `thermostat/<nome-dispositivo>` (visibile nella WebUI e nel
 
 Con *Retained messages* acceso (default) tutti i topic tranne `event` sono retained, last will compreso. Spento, nessun messaggio è retained: alla riconnessione che segue lo spegnimento il termostato cancella dal broker i valori ancora conservati, inviando un messaggio retained vuoto su ogni topic (i client iscritti ricevono quindi una volta un payload vuoto). `<prefix>/state` si pubblica a ogni variazione e periodicamente (*Publish interval*, default 30 s). Le variazioni ravvicinate (ad esempio + / − premuti più volte o il quadrante trascinato) danno **una sola** pubblicazione, 1,5 s dopo l'ultima modifica; il relè invece si pubblica nell'istante in cui scatta. I topic singoli (`/relay`, `/temperature`, `/setpoint`, …, `/config`, `/schedule`) si pubblicano **una volta per ogni cambio di valore**: un solo messaggio `/relay` per ogni scatto. Alla connessione al broker e con il comando `refresh` si ripubblica tutto. I messaggi partono subito e nell'ordine in cui sono generati, da un task dedicato. Se un topic di stato cambia di nuovo mentre il messaggio precedente è ancora in attesa, ad esempio con la rete lenta, viene inviato solo il valore più recente: su `<prefix>/relay` non arriva mai uno stato vecchio dopo quello nuovo. Gli eventi (`/event`) si inviano tutti, uno per uno. `<prefix>/relay` e `<prefix>/event` usano **QoS 1** (consegna confermata dal broker), lo stato online/offline pure; gli altri topic QoS 0. I topic di stato (`<prefix>/mode`, `<prefix>/relay`, …) sono **solo in lettura**: per i comandi si usa sempre `/set`, e ogni comando riceve una conferma su `<prefix>/event` (`"ok":true` oppure `false`).
 
-Chiavi accettate da `set`: `setpoint`, `setpoint_max`, `enabled`, `mode` (heat/cool), `profile` (heat_pump/boiler/custom), `output` (relay/mqtt/both/opentherm), `flow_min`, `flow_max` (°C, OpenTherm), `algorithm` (hysteresis/pid), `hysteresis`, `kp`, `ki`, `kd`, `pid_cycle_time`, `min_on_time`, `min_off_time`, `autotune` (start/stop), `autotune_rule`, `autotune_noise_band`, `autotune_max_rise`, `autotune_max_fall` (ore, 1–24), `autotune_cycles` (1–5), `sensor_source` (sht3x/mqtt/ecowitt), `sensor_topic`, `ecowitt_topic`, `ecowitt_sensor` (gateway/ch1…ch8/outdoor), `ecowitt_pressure` (relative/absolute), `ecowitt_http` (true/false), `ecowitt_http_port`, `sensor_timeout`, `sht_temp_offset`, `sht_hum_offset`, `mqtt_temp_offset`, `mqtt_hum_offset` (valgono anche per Ecowitt), `altitude` (m), `sea_level_local`, `sea_level_mqtt` (true/false), `publish_interval`, `status_led` (true/false, anche sulla Shelly), `input_mode` (solo Shelly: disabled/switch/button), `mqtt_enabled`, `mqtt_broker`, `mqtt_port`, `mqtt_username`, `mqtt_password`, `mqtt_client_id`, `topic_prefix`, `mqtt_security` (none/tls_bundle/tls_ca/tls_insecure), `mqtt_verify_hostname`, `mqtt_retain` (true/false), `mqtt_server` (true/false), `mqtt_server_port`, `mqtt_server_username`, `mqtt_server_password`, `relay_inverted` (true/false), `setpoint_mode` (manual/schedule), `ntp_server`, `timezone`, `schedule_monday` … `schedule_sunday` (anche `schedule_mon` … `schedule_sun`: 24 valori separati da virgole), `refresh`, `restart`, `factory_reset` (valore `CONFIRM`). Lo stato contiene anche `setpoint_mode`, `schedule_setpoint` e `schedule_override`.
+Chiavi accettate da `set`: `setpoint`, `setpoint_max`, `enabled`, `mode` (heat/cool), `profile` (heat_pump/boiler/custom), `output` (relay/mqtt/both/opentherm), `flow_min`, `flow_max` (°C, OpenTherm), `ot_disabling_action` (disable_and_zero/zero_setpoint/disable), `ot_immergas_fix`, `ot_summer_winter_mode`, `ot_heating_state_as_summer_winter`, `ot_dhw_blocking`, `ot_ch2_always_enabled`, `ot_duplicate_heating_to_ch2`, `ot_sync_max_temp` (true/false), `ot_member_id`, `ot_master_flags` (0–255), `ot_max_modulation` (0–100, compatibilità OpenTherm), `algorithm` (hysteresis/pid), `hysteresis`, `kp`, `ki`, `kd`, `pid_cycle_time`, `min_on_time`, `min_off_time`, `autotune` (start/stop), `autotune_rule`, `autotune_noise_band`, `autotune_max_rise`, `autotune_max_fall` (ore, 1–24), `autotune_cycles` (1–5), `sensor_source` (sht3x/mqtt/ecowitt), `sensor_topic`, `ecowitt_topic`, `ecowitt_sensor` (gateway/ch1…ch8/outdoor), `ecowitt_pressure` (relative/absolute), `ecowitt_http` (true/false), `ecowitt_http_port`, `sensor_timeout`, `sht_temp_offset`, `sht_hum_offset`, `mqtt_temp_offset`, `mqtt_hum_offset` (valgono anche per Ecowitt), `altitude` (m), `sea_level_local`, `sea_level_mqtt` (true/false), `publish_interval`, `status_led` (true/false, anche sulla Shelly), `input_mode` (solo Shelly: disabled/switch/button), `mqtt_enabled`, `mqtt_broker`, `mqtt_port`, `mqtt_username`, `mqtt_password`, `mqtt_client_id`, `topic_prefix`, `mqtt_security` (none/tls_bundle/tls_ca/tls_insecure), `mqtt_verify_hostname`, `mqtt_retain` (true/false), `mqtt_server` (true/false), `mqtt_server_port`, `mqtt_server_username`, `mqtt_server_password`, `relay_inverted` (true/false), `setpoint_mode` (manual/schedule), `ntp_server`, `timezone`, `schedule_monday` … `schedule_sunday` (anche `schedule_mon` … `schedule_sun`: 24 valori separati da virgole), `refresh`, `restart`, `factory_reset` (valore `CONFIRM`). Lo stato contiene anche `setpoint_mode`, `schedule_setpoint` e `schedule_override`.
 
 ```bash
 mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set/setpoint -m '{"setpoint":21.5}'
@@ -582,13 +696,15 @@ GitHub Actions compila inoltre tutti i firmware, e il firmware di prova della Ge
 - **Ecowitt: nessun dato**: verificare con MQTT Explorer il topic esatto e che il payload contenga il canale scelto (es. `temp1f` per CH1). Il log mostra `Ecowitt data on '…' has no value for sensor '…'` se il canale manca.
 - **Shelly: "Device temperature" irrealistica**: sulla Gen3 l'NTC non è calibrato; confrontarlo a freddo con la temperatura ambiente. Se la lettura fosse molto sbagliata le soglie di protezione vanno adeguate. Sulla Gen4 è la temperatura del chip, normalmente circa 20 °C sopra quella della stanza.
 - **OpenTherm "No response from the boiler"**: controllare l'alimentazione a 3,3 V dell'adattatore, i collegamenti incrociati (OUT → ingresso, IN → uscita) e i due fili verso i morsetti OpenTherm della caldaia; verificare sul manuale che la caldaia abbia davvero OpenTherm. Con i pin invertiti, o un adattatore diverso, il componente non riceve risposte valide: nel log compaiono gli errori di `opentherm`. Il [simulatore di caldaia](#simulatore-di-caldaia-opentherm-banco-di-prova) separa un problema di collegamento del termostato da un problema dell'adattatore o della caldaia.
+- **OpenTherm: la caldaia risponde ma non riscalda** (stato *Connected*, *Flow setpoint* sopra 0): vedi [Compatibilità delle caldaie](#compatibilità-delle-caldaie), partendo dalle impostazioni del tuo modello, una alla volta.
+- **OpenTherm notice**: *La caldaia accetta … invece di …* o *Massimo della caldaia … sotto la temperatura mandata massima*: porta *Flow temperature minimum* / *maximum* dentro il campo della caldaia, oppure alza il suo massimo (pannello o manopola). *Nessuna risposta al Data-ID …*: quella lettura resta vuota, niente da fare.
 - **MQTT server "Error: cannot listen on port …"**: la porta è già usata (80 dalla WebUI, 8080 dal ricevitore Ecowitt): sceglierne un'altra. Il server riprova da solo ogni 30 s.
 - **Il termostato con il server non si collega a sé stesso**: *MQTT enabled* deve essere acceso e l'indirizzo del broker vuoto (oppure `127.0.0.1`); con utente e password impostati nel server e un utente diverso in *MQTT broker*, vale quello di *MQTT broker*.
 - **MQTT "Error: broker refused connection"**: credenziali o permessi sul broker. **"TLS certificate verification failed"**: provare *TLS (CA bundle)* o disattivare *Verify hostname* se si usa un IP.
 
 ## Contribuire
 
-- **OpenTherm**: chi ha una caldaia OpenTherm può aprire una segnalazione con il modulo [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose): marca e modello, adattatore, stato mostrato, letture disponibili e qualche riga di log. È utile anche sapere che funziona. Lo stesso modulo serve per le segnalazioni sulla [scheda adattatore](hardware/opentherm-adapter-shelly1/).
+- **OpenTherm**: chi ha una caldaia OpenTherm può aprire una segnalazione con il modulo [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose): marca e modello, adattatore, stato mostrato, letture disponibili, la riga *Link* di *Settings → OpenTherm boiler* (richieste, risposte mancate, pausa più lunga), le opzioni di compatibilità che hai cambiato e qualche riga di log. È utile anche sapere che funziona con le impostazioni predefinite. Lo stesso modulo serve per le segnalazioni sulla [scheda adattatore](hardware/opentherm-adapter-shelly1/).
 - **Problemi**: modulo *Problem report*, con scheda, versione del firmware e di ESPHome, log.
 - **Modifiche al codice**: prima della pull request, `sh tests/run_tests.sh` e `sh tests/run_ui_tests.sh`; GitHub Actions li riesegue e compila tutti i firmware. I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.
 
@@ -596,4 +712,8 @@ GitHub Actions compila inoltre tutti i firmware, e il firmware di prova della Ge
 
 Codice, documentazione e la scheda adattatore in `hardware/` sono distribuiti con licenza [MIT](LICENSE).
 
-Il progetto usa [ESPHome](https://esphome.io) e il suo componente `opentherm`; l'adattatore di riferimento è l'*OpenTherm Adapter* di [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter), il cui circuito è usato anche dalla scheda adattatore di questo progetto. OpenTherm è un marchio dell'OpenTherm Association; Ecowitt, Shelly e M5Stack sono marchi dei rispettivi proprietari. Il progetto non è affiliato a nessuno di loro.
+Il progetto usa [ESPHome](https://esphome.io) e il suo componente `opentherm`; l'adattatore di riferimento è l'*OpenTherm Adapter* di [Ihor Melnyk](https://ihormelnyk.com/opentherm_adapter), il cui circuito è usato anche dalla scheda adattatore di questo progetto.
+
+Grazie agli sviluppatori e agli utenti di **[OTGateway](https://github.com/Laxilef/OTGateway)**: i loro anni di lavoro con caldaie vere, e l'[elenco di caldaie](https://github.com/Laxilef/OTGateway/wiki/Boilers) con le impostazioni che ognuna ha richiesto, sono la base della [compatibilità delle caldaie](#compatibilità-delle-caldaie) di CoperniTherm. Le sue opzioni mantengono i nomi e i significati di OTGateway, così gli utenti dei due progetti le riconoscono. Il codice è scritto da zero: OTGateway è distribuito con licenza GPL-3.0 e, per rispettarla, in CoperniTherm non è usata nessuna parte del suo codice.
+
+OpenTherm è un marchio dell'OpenTherm Association; Ecowitt, Shelly e M5Stack sono marchi dei rispettivi proprietari. Il progetto non è affiliato a nessuno di loro.
