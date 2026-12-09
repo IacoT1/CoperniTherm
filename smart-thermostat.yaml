@@ -52,7 +52,7 @@ esphome:
   comment: "Smart thermostat - ENV III / MQTT sensor, hysteresis / PID"
   project:
     name: "custom.smart-thermostat"
-    version: "1.13.1"
+    version: "1.13.2"
   on_boot:
     - priority: 600
       then:
@@ -109,6 +109,7 @@ tstat:
 # "OpenTherm": the PID gives the flow temperature. Otherwise, or without an
 # adapter, the boiler is sent setpoint 0 = central heating off.
 opentherm:
+  id: ot_hub
   in_pin:
     number: ${opentherm_in_pin}
     mode:
@@ -2524,14 +2525,23 @@ interval:
               changed(id(ot_status_gap), g.status_heard() ? g.status_gap_ms(now) / 1000.0f : NAN);  // unknown until the boiler answers
               changed(id(ot_boiler_member), g.boiler_member_id() < 0 ? NAN : (float) g.boiler_member_id());
             }
-            // after a timer error the hub stops for good: restart, so that the boiler
-            // is driven again (it never happens while requests go out, with or without
-            // an answer)
-            static bool restarting = false;
+            // ESPHome's OpenTherm component can stop sending for good (its timer stops:
+            // seen with nothing on the input, where every request ends at once).  With a
+            // boiler that has answered since the start: restart, so that the boiler is
+            // driven again.  With nothing connected a restart would only repeat itself:
+            // a warning in the log, once.
+            static bool restarting = false, stall_logged = false;
             if (s.analog && !restarting && now > 300000 && g.stalled(now, 120000)) {
-              restarting = true;
-              ESP_LOGE("tstat", "OpenTherm: no request sent to the boiler for 2 minutes, restarting");
-              id(restart_btn).press();
+              if (g.status_heard()) {
+                restarting = true;
+                ESP_LOGE("tstat", "OpenTherm: no request sent to the boiler for 2 minutes (component %s, %u sent, %u answered), restarting",
+                         id(ot_hub)->is_failed() ? "failed" : "stopped", (unsigned) g.sent(), (unsigned) g.answered());
+                id(restart_btn).press();
+              } else if (!stall_logged) {
+                stall_logged = true;
+                ESP_LOGW("tstat", "OpenTherm: no request sent for 2 minutes (component %s, %u sent); no boiler has answered since the start: no restart",
+                         id(ot_hub)->is_failed() ? "failed" : "stopped", (unsigned) g.sent());
+              }
             }
           }
           if (!id(relay_state).has_state() || id(relay_state).state != phys)

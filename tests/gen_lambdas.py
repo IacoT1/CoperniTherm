@@ -73,6 +73,8 @@ for g in cfg.get("globals", []):
 ids["bus_i2c"] = "void"
 if "otsim" in cfg:  # OpenTherm boiler simulator (opentherm-boiler-sim.yaml)
     ids[cfg["otsim"]["id"]] = "otsim::OtSimComponent"
+if isinstance(cfg.get("opentherm"), dict) and "id" in cfg["opentherm"]:
+    ids[cfg["opentherm"]["id"]] = "opentherm::OpenthermHub"
 
 lambdas = []
 

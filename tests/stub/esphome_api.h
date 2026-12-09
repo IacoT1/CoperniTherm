@@ -72,5 +72,8 @@ class WiFiComponent { public: bool is_connected(); };
 extern WiFiComponent *global_wifi_component;
 }
 namespace sht3xd { class SHT3XDComponent {}; }
-namespace opentherm { struct OpenthermData { uint8_t type; uint8_t id; uint8_t valueHB; uint8_t valueLB; }; }
+namespace opentherm {
+struct OpenthermData { uint8_t type; uint8_t id; uint8_t valueHB; uint8_t valueLB; };
+class OpenthermHub { public: bool is_failed() const; };
+}
 }  // namespace esphome

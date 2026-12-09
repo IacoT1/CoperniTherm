@@ -483,7 +483,7 @@ with sync_playwright() as p:
 
     # firmware version in the System card: project version, then the ESPHome version
     sysc = page.locator(".card:has(h2:text-is('System'))").inner_text()
-    check("1.13.1 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("1.13.2 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
 
     # settings backup: download, change some values, restore
     bk = page.locator(".card:has(h2:text-is('Settings backup'))")
@@ -499,7 +499,7 @@ with sync_playwright() as p:
     check(len(bkp.get("profiles", {})) == 3 and (bkp.get("active_profile") or {}).get("n") == 3,
           "backup: the three control profiles and the active one saved")
     check("pass" not in st and "srvPass" not in st, "backup: no passwords in the file")
-    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.1", "backup: device identity")
+    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.2", "backup: device identity")
     orig_sp, orig_mon = st["sp"], st["schedule_1"]
     server_set("number/setpoint", 25.5)
     server_set("text/schedule_monday", ",".join(["18.0"] * 24))
