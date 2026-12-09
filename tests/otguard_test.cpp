@@ -473,7 +473,8 @@ static void test_counters() {
   b.all_silent = true;  // adapter unplugged
   h.run(b, 20000);
   CHECK(h.guard.answered() == 0 && h.guard.missed() + 1 == h.guard.sent(), "every request missed");
-  CHECK(h.guard.status_gap_ms(h.now) == 0, "no status gap before the first answer");
+  CHECK(h.guard.status_gap_ms(h.now) == 0 && !h.guard.status_heard() && !h.guard.link_up(h.now),
+        "no status heard: no gap (published as unknown, not 0 s), link down");
   CHECK(!h.guard.stalled(h.now, 120000), "requests still sent: not stalled");
   Hub h2;
   Boiler b2;
@@ -485,6 +486,41 @@ static void test_counters() {
         "stalled only after 120 s without requests");
   Hub h3;
   CHECK(!h3.guard.stalled(500000, 120000), "never stalled before the first request");
+}
+
+static void test_link() {
+  std::printf("== nothing connected, then the boiler is switched on; the boiler lost and back\n");
+  Hub h;
+  Boiler b;
+  b.all_silent = true;  // adapter unplugged or boiler off
+  h.t_set = 45.0f;
+  h.opt.driven = true;
+  h.run(b, 300000);
+  CHECK(h.guard.answered() == 0 && !h.guard.status_heard(), "no answer at all");
+  CHECK(h.guard.left_out_list(h.now).empty(), "nothing answers: no reading left out (it is the link, not a Data-ID)");
+  CHECK(ot_notice(h.guard, h.now, 60.0f).empty(), "nothing answers: no notice about Data-IDs");
+  b.all_silent = false;  // the boiler is switched on
+  const uint32_t t0 = h.now;
+  h.run(b, 20000);
+  CHECK(b.count(25, t0) > 5 && b.count(28, t0) > 5 && b.count(17, t0) > 5 && b.count(57, t0) > 5,
+        "boiler switched on: flow, return, modulation and maximum asked at once");
+  CHECK(h.guard.left_out_list(h.now).empty() && h.guard.missed() > 0, "nothing left out once it answers");
+  CHECK(b.sim.ch_enable() && std::fabs(b.sim.t_set() - 45.0f) < 0.01f, "the boiler gets CH enable and the setpoint");
+  // the boiler goes silent for 5 minutes (switched off, cable pulled), then comes back
+  b.all_silent = true;
+  h.run(b, 300000);
+  b.all_silent = false;
+  const uint32_t t1 = h.now;
+  h.run(b, 3000);
+  CHECK(h.guard.left_out_list(h.now).empty(), "boiler back: nothing left out from the silent time");
+  h.run(b, 17000);
+  CHECK(b.count(25, t1) > 5 && b.count(28, t1) > 5 && b.count(17, t1) > 5 && b.count(57, t1) > 5,
+        "boiler back: readings asked again at once");
+  CHECK(h.guard.status_gap_ms(h.now) >= 300000, "the silent time shows as the longest status gap");
+  // a Data-ID the boiler really ignores is still left out
+  b.silent[28] = true;
+  h.run(b, 60000);
+  CHECK(h.guard.left_out_list(h.now) == "28", "a Data-ID ignored by an answering boiler is still left out");
 }
 
 int main() {
@@ -500,6 +536,7 @@ int main() {
   test_max_modulation();
   test_member_id();
   test_counters();
+  test_link();
   std::printf("OPENTHERM GUARD: %d checks, %d failures%s\n", checks, failures, failures ? "" : " - ALL PASSED");
   return failures ? 1 : 0;
 }

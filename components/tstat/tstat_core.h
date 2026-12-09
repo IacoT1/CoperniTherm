@@ -940,7 +940,10 @@ class OtGuard {
     } else if (attempts_ >= RETRIES) {
       sub = SUB_STATUS;
       attempts_ = 0;
-      if (want != 1 && ++skips_[want] >= SKIPS_TO_LEAVE_OUT) {
+      // a reading is left out only while the boiler answers the status: when
+      // nothing answers it is the link (adapter unplugged, boiler off), not that
+      // Data-ID, and the hub stays on the same request anyway
+      if (want != 1 && link_up(now) && ++skips_[want] >= SKIPS_TO_LEAVE_OUT) {
         skips_[want] = 0;
         until_[want] = (now + LEAVE_OUT_MS) | 1;
       }
@@ -1003,9 +1006,9 @@ class OtGuard {
     switch (id) {
       case 0:
         if (type != OT_READ_ACK) break;
+        if (last_status_rx_ == 0 || (uint32_t) (now - last_status_rx_) >= LINK_LOST_MS) link_back_();
         if (last_status_rx_ != 0) {
           const uint32_t gap = now - last_status_rx_;
-          if (gap >= LINK_LOST_MS) slave_try_ = member_try_ = slave_at_ = 0;  // link back: configuration again
           roll_(now);
           if (gap > win_max_) win_max_ = gap;
         }
@@ -1049,6 +1052,9 @@ class OtGuard {
 
   // ---- state for the firmware and the diagnostics
   uint32_t sent() const { return sent_; }
+  // the boiler has answered a status request at least once / in the last 30 s
+  bool status_heard() const { return last_status_rx_ != 0; }
+  bool link_up(uint32_t now) const { return last_status_rx_ != 0 && (uint32_t) (now - last_status_rx_) < LINK_LOST_MS; }
   uint32_t answered() const { return rx_; }
   uint32_t missed() const { return missed_; }
   // longest gap between two status answers in the last 1-2 minutes, the
@@ -1129,6 +1135,14 @@ class OtGuard {
     if (o.master_flags == 0 && !have_slave_) return false;         // its flags are needed first
     if (member_try_ == 0 || member_data_(o) != member_sent_) return true;
     return (uint32_t) (now - member_try_) >= (member_ok_ ? REINIT_MS : RETRY_MS);
+  }
+  // first status answer, or the first after a silence of 30 s or more (boiler
+  // switched on, cable plugged in): every reading is asked again at once, and
+  // the slave configuration and ID 2 are sent again
+  void link_back_() {
+    std::memset(skips_, 0, sizeof(skips_));
+    std::memset(until_, 0, sizeof(until_));
+    slave_try_ = member_try_ = slave_at_ = 0;
   }
   void roll_(uint32_t now) {
     if (win_start_ == 0) {

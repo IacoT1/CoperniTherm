@@ -71,7 +71,7 @@ esphome:
   comment: "Thermostat Shelly 1 Gen3 - MQTT / Ecowitt / ENV III sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-shelly1g3"
-    version: "1.13.0"
+    version: "1.13.1"
   on_boot:
     - priority: 600
       then:
@@ -179,6 +179,13 @@ opentherm:
 # minutes of a change loses it.  Logs never go to flash.
 preferences:
   flash_write_interval: 10min
+
+# The boot-loop counter of the safe mode (10 failed boots -> safe mode) in RTC
+# memory instead of flash: ESPHome would write it to flash at every boot.  It
+# survives restarts, updates and crashes (a boot loop is always made of those),
+# not a power cut.  The ESP32-S3, C3 and C6 have RTC memory.
+safe_mode:
+  storage: rtc
 
 logger:
   level: DEBUG
@@ -2633,7 +2640,7 @@ interval:
               };
               changed(id(ot_requests), (float) g.sent());
               changed(id(ot_missed), (float) g.missed());
-              changed(id(ot_status_gap), g.status_gap_ms(now) / 1000.0f);
+              changed(id(ot_status_gap), g.status_heard() ? g.status_gap_ms(now) / 1000.0f : NAN);  // unknown until the boiler answers
               changed(id(ot_boiler_member), g.boiler_member_id() < 0 ? NAN : (float) g.boiler_member_id());
             }
             // after a timer error the hub stops for good: restart, so that the boiler

@@ -218,7 +218,7 @@ for p in ("tests/ui_test.py", "tests/ui_test_shelly.py", "tests/touch_test.py", 
         write(p, s)
 
 CPP_TEST_USED = set()
-for p in ("tests/sim_core.cpp", "tests/mqtt_bridge_test.cpp", "tests/http_receiver_test.cpp"):
+for p in ("tests/sim_core.cpp", "tests/mqtt_bridge_test.cpp", "tests/http_receiver_test.cpp", "tests/otguard_test.cpp"):
     s = read(p)
     s = fragments(s, T.TEST_CPP_FRAGMENTS.get(p, []), p)
     s = translate_c_literals(s, merged(T.CPP, T.CPP_TEST), p, CPP_TEST_USED)

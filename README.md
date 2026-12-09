@@ -117,7 +117,7 @@ If red and green of the LED look swapped, change `status_led_channel_colors` (de
 2. First flash over USB: `esphome run smart-thermostat.yaml` or `esphome run thermostat-m5.yaml` (for the Shelly see [Shelly 1 Gen3 version](#shelly-1-gen3-version) and [Shelly 1 Gen4 version](#shelly-1-gen4-version)). On the ESP32-S3 board, if the port is not seen, hold BOOT while plugging in the cable; on the AtomS3 Lite hold the side reset button for about 2 seconds (an internal green LED lights up).
 3. Later updates: OTA from the dashboard/CLI, encrypted with the same key as the project's API (`ota: encryption:`). Without that key, the upload from the web UI (step 4) and USB flashing remain.
 4. Or from the web UI: *Settings → Firmware update*. The file comes from the ESPHome dashboard with *Install → Manual download → OTA format* (`.ota.bin`, not the *factory* image); from the command line, `esphome upload <file>.yaml --ota-platform web_server`. During the update the relay is OFF; the settings are kept; at the end the page reloads by itself when the device answers again.
-   The version of the firmware (e.g. `1.13.0`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
+   The version of the firmware (e.g. `1.13.1`) is shown in *Settings → System → Firmware*, followed by the ESPHome version used to build it, in the *Firmware version* entity of Home Assistant and in the `firmware` key of `<prefix>/config`.
    **Security**: the web upload is not covered by the encryption of the native OTA, so anyone on the LAN can upload a firmware. On an untrusted network, enable `auth:` under `web_server:` (user and password for the whole web UI) or remove `- platform: web_server` under `ota:`. For the same reason ESPHome may show an informative warning while building.
 
 The device name gets the MAC suffix (`smart-thermostat-a1b2c3`, `thermostat-m5-d4e5f6`), useful with several thermostats. In Home Assistant each project asks for its own key: `api_encryption_key` for Smart Thermostat, `api_encryption_key_m5` for Thermostat-M5, `api_encryption_key_shelly` for Thermostat-Shelly1G3 and Thermostat-Shelly1G4 (if you use your own `secrets.yaml`, add this key).
@@ -266,6 +266,7 @@ Logs are never written to the flash: they go only to the USB port, to the web UI
 - a setting is written only when its value changes, never on a mere repeat;
 - the changes are gathered and written at most once every **10 minutes** (`preferences: flash_write_interval: 10min`; ESPHome's default is 1 minute): a value changed several times in that time, for example the setpoint moved with the dial, is written once;
 - a restart, a firmware update or the *Restart* button write the pending changes at once, so only a power cut within 10 minutes of a change can lose it;
+- the boot-loop counter of the safe mode is kept in RTC memory (`safe_mode: storage: rtc`) instead of being written to the flash at every boot;
 - NVS spreads the writes over the sectors of its partition (wear levelling);
 - sensor readings, relay state, LED, OpenTherm values and counters, notices and everything published on MQTT stay in RAM.
 
@@ -371,7 +372,7 @@ Without an adapter, or with another output, the component keeps polling the line
 | *Boiler flame*, *Boiler heating*, *Boiler hot water*, *Boiler fault* | burner state, heating and hot water in progress, fault reported by the boiler |
 | *Boiler maximum flow setpoint* | maximum flow temperature set on the boiler (OpenTherm ID 57), empty if the boiler does not report it |
 | *OpenTherm notice* | what the boiler does differently from what it is asked: a flow setpoint it rejects or changes, a maximum below *Flow temperature maximum*, a reading it never answers (empty = nothing to report); also as a warning on the Home page |
-| *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | link counters since the last restart: requests sent, requests without an answer, longest gap between two status answers in the last minutes (normally about 1 s); disabled by default in Home Assistant |
+| *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | link counters since the last restart: requests sent, requests without an answer, longest gap between two status answers in the last minutes (normally about 1 s, empty until the boiler answers); disabled by default in Home Assistant |
 | *Boiler member ID* | MemberID code reported by the boiler (OpenTherm ID 3); disabled by default in Home Assistant |
 
 The Home page shows the flow temperature in the *Output* tile (`OpenTherm · flow 44.5 °C · flame on`) and a warning if the boiler does not answer or reports a fault; with a boiler fault the LED of the Shelly blinks fast.
@@ -386,7 +387,7 @@ OpenTherm is a standard, but boilers do not all read it the same way. The **OTGa
 
 | Problem | What the firmware does |
 |---|---|
-| A boiler that never answers a message (instead of replying *Unknown-DataId*) would stop all the others: ESPHome's OpenTherm component sends the same message again until it gets an answer, so status and flow setpoint would no longer reach the boiler | after two attempts without an answer the thermostat sends a status request in its place, so the cycle goes on; a reading skipped three times running is left out for 10 minutes and its field stays empty; status and flow setpoint are never left out |
+| A boiler that never answers a message (instead of replying *Unknown-DataId*) would stop all the others: ESPHome's OpenTherm component sends the same message again until it gets an answer, so status and flow setpoint would no longer reach the boiler | after two attempts without an answer the thermostat sends a status request in its place, so the cycle goes on; a reading skipped three times running, while the boiler answers the status, is left out for 10 minutes and its field stays empty; status and flow setpoint are never left out; when nothing answers (adapter unplugged, boiler off) nothing is left out, and when the boiler answers again after a silence every reading is asked at once |
 | A flow setpoint the boiler rejects, or changes into another value (outside its range) | the answer of the boiler is checked at every message: *OpenTherm notice* says what it accepts instead |
 | A maximum flow temperature set on the boiler (or the knob of the boiler) lower than *Flow temperature maximum*: the upper part of the PID range does nothing | the maximum is read (ID 57) and compared: *OpenTherm notice* asks to raise the limit of the boiler or to lower *Flow temperature maximum* |
 | A boiler that keeps reporting the last modulation with the flame off, or 0 °C for a sensor it does not have | modulation 0 with the flame off; a flow temperature of 0 °C or less is not shown |

@@ -343,6 +343,10 @@ with sync_playwright() as p:
     check("55 " in otcard.locator(".field:has(.fl:text-is('Boiler maximum')) .readout").inner_text(), "boiler maximum shown")
     link = otcard.locator(".field:has(.fl:text-is('Link')) .readout").inner_text()
     check("1234 sent" in link and "3 missed" in link and "1.1 s" in link, "link counters shown")
+    server_set("sensor/opentherm_longest_status_gap", None); time.sleep(0.4)
+    link = otcard.locator(".field:has(.fl:text-is('Link')) .readout").inner_text()
+    check("--" in link and "0.0 s" not in link, "no status answer yet: the gap shows '--', not 0.0 s")
+    server_set("sensor/opentherm_longest_status_gap", 1.1); time.sleep(0.2)
     notice = otcard.locator(".field:has(.fl:text-is('Notice'))")
     check(not notice.is_visible() and "OpenTherm notice" not in page.text_content(".banners"), "no notice: nothing shown")
     server_set("text_sensor/opentherm_notice", "The boiler accepts 50.0 °C instead of 60.0 °C."); time.sleep(0.4)
@@ -479,7 +483,7 @@ with sync_playwright() as p:
 
     # firmware version in the System card: project version, then the ESPHome version
     sysc = page.locator(".card:has(h2:text-is('System'))").inner_text()
-    check("1.13.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("1.13.1 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
 
     # settings backup: download, change some values, restore
     bk = page.locator(".card:has(h2:text-is('Settings backup'))")
@@ -495,7 +499,7 @@ with sync_playwright() as p:
     check(len(bkp.get("profiles", {})) == 3 and (bkp.get("active_profile") or {}).get("n") == 3,
           "backup: the three control profiles and the active one saved")
     check("pass" not in st and "srvPass" not in st, "backup: no passwords in the file")
-    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.0", "backup: device identity")
+    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.1", "backup: device identity")
     orig_sp, orig_mon = st["sp"], st["schedule_1"]
     server_set("number/setpoint", 25.5)
     server_set("text/schedule_monday", ",".join(["18.0"] * 24))

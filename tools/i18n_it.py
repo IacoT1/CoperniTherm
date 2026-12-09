@@ -1057,4 +1057,13 @@ TEST_PY_FRAGMENTS = {
         ('check(any("modulation" in urllib.parse.unquote(l["path"]).lower()', 'check(any("modulazione" in urllib.parse.unquote(l["path"]).lower()'),
     ],
 }
-TEST_CPP_FRAGMENTS = {}
+TEST_CPP_FRAGMENTS = {
+    # the guard test looks for parts of the OpenTherm notice (tstat::ot_notice, translated above)
+    "tests/otguard_test.cpp": [
+        ('"No answer to Data-ID 28"', '"Nessuna risposta al Data-ID 28"'),
+        ('"does not accept the flow setpoint 0"', '"non accetta il setpoint di mandata 0"'),
+        ('"accepts 50.0 \u00b0C instead of 60.0 \u00b0C"', '"accetta 50.0 \u00b0C invece di 60.0 \u00b0C"'),
+        ('"Boiler maximum 50 \u00b0C, below the flow temperature maximum (60 \u00b0C)"',
+         '"Massimo della caldaia 50 \u00b0C, sotto la temperatura mandata massima (60 \u00b0C)"'),
+    ],
+}
