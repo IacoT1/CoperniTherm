@@ -39,7 +39,7 @@
 #if __has_include("mqtt_client.h")
 #include "mqtt_client.h"
 #else
-#error "smart-thermostat: the ESP-IDF 'mqtt' component is not part of this build. See README.md (section 'Troubleshooting')."
+#error "smart-thermostat: the ESP-IDF 'mqtt' component is not part of this build. See docs/en/troubleshooting.md."
 #endif
 #if __has_include("esp_crt_bundle.h")
 #include "esp_crt_bundle.h"

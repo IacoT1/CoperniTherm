@@ -1,0 +1,14 @@
+# Troubleshooting
+
+[← CoperniTherm](../../README.md) · **English** · [Italiano](../it/troubleshooting.md)
+
+- **`the ESP-IDF 'mqtt' component is not part of this build`**: the ESPHome version excludes the MQTT component of ESP-IDF and `__init__.py` could not enable it again. Add the managed component `espressif/mqtt` under `esp32: framework:` (with the `components:` syntax of your ESPHome version) and report the version used.
+- **ENV III not found**: check wiring and pins (on the Shelly: adapter v2.0 fully inserted, Grove cable plugged in); the `i2c` scan at start-up must show 0x44 (SHT30) and 0x70 (QMP6988).
+- **Ecowitt: no data**: check with MQTT Explorer the exact topic and that the payload contains the chosen channel (e.g. `temp1f` for CH1). The log shows `Ecowitt data on '…' has no value for sensor '…'` if the channel is missing.
+- **Shelly: unrealistic "Device temperature"**: on the Gen3 the NTC is not calibrated; compare it, cold, with the room temperature. If the reading were far off, adjust the protection thresholds. On the Gen4 it is the chip temperature, normally about 20 °C above the room.
+- **OpenTherm "No response from the boiler"**: check the 3.3 V supply of the adapter, the crossed connections (OUT → input, IN → output) and the two wires to the OpenTherm terminals of the boiler; check in the manual that the boiler really has OpenTherm. With the pins swapped, or a different adapter, the component receives no valid answer: the log shows `opentherm` errors. The [boiler simulator](opentherm.md#opentherm-boiler-simulator-bench-test) separates a wiring problem of the thermostat from a problem of adapter or boiler.
+- **OpenTherm: the boiler answers but does not heat** (status *Connected*, *Flow setpoint* above 0): see [Boiler compatibility](boilers.md#boiler-compatibility), starting from the settings of your model, one at a time.
+- **OpenTherm notice**: *The boiler accepts … instead of …* or *Boiler maximum … below the flow temperature maximum*: bring *Flow temperature minimum* / *maximum* within the range of the boiler, or raise its maximum (panel or knob). *No answer to Data-ID …*: that reading stays empty, nothing to do.
+- **MQTT server "Error: cannot listen on port …"**: the port is already used (80 by the web UI, 8080 by the Ecowitt receiver): choose another one. The server retries by itself every 30 s.
+- **The thermostat with the server does not connect to itself**: *MQTT enabled* must be on and the broker address empty (or `127.0.0.1`); with user and password set in the server and a different user in *MQTT broker*, the one of *MQTT broker* is used.
+- **MQTT "Error: broker refused connection"**: credentials or permissions on the broker. **"TLS certificate verification failed"**: try *TLS (CA bundle)* or switch off *Verify hostname* if you use an IP address.

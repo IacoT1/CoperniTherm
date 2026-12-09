@@ -10,7 +10,7 @@ A small board that connects a Shelly 1 Gen3 or Gen4 running CoperniTherm ([`ther
 | Polarity-free input | DF10S bridge rectifier | two BAV99 dual diodes (same bridge, smaller) |
 | Size | 34 × 28.5 mm | 36.5 × 32 mm |
 
-Reports on real boilers, good or bad, are welcome: see [Contributing](../../README.md#contributing).
+Reports on real boilers, good or bad, are welcome: see [Contributing](../../docs/en/development.md#contributing).
 
 <p><img src="v1.0/docs/photo_shelly1g4_perspective.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4"> <img src="v1.0/docs/photo_shelly1g4_top.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4, top view"> <img src="v1.0/docs/photo_shelly1g4_side.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4, side view"></p>
 <p><img src="v2.0/docs/board_top.png" width="480" alt="v2.0 top side render"> <img src="v2.0/docs/board_bottom.png" width="480" alt="v2.0 bottom side render"></p>
@@ -53,7 +53,7 @@ J3 is a standard Grove (HY2.0) socket: the cable of the M5Stack modules plugs in
 | 3 | SDA | yellow |
 | 4 | SCL | white |
 
-- **ENV III**: supported by the firmware with no changes. Once the sensor delivers data, *ENV III (SHT30 + QMP6988)* appears among the options of *Settings → Temperature source*, with its offsets and the sea-level switch. With a remote source selected, it also takes over when the MQTT / Ecowitt data stops arriving, as on the other versions. See [ENV III on the Shelly](../../README.md#env-iii-on-the-shelly-adapter-v20).
+- **ENV III**: supported by the firmware with no changes. Once the sensor delivers data, *ENV III (SHT30 + QMP6988)* appears among the options of *Settings → Temperature source*, with its offsets and the sea-level switch. With a remote source selected, it also takes over when the MQTT / Ecowitt data stops arriving, as on the other versions. See [ENV III on the Shelly](../../docs/en/hardware.md#env-iii-on-the-shelly-adapter-v20).
 - **Other modules**: only 3.3 V I²C modules, powered by the 3.3 V of the Shelly. Add them to the YAML on the `bus_i2c` bus.
 - **Boot pin**: SCL is GPIO9, the boot pin of the Shelly. The pull-ups of the modules keep it high, as a normal start needs; a module that pulled SCL low at power-on would stop the Shelly from starting.
 - Without a module connected, the log shows at start-up that no I²C device was found and the SHT3x / QMP6988 are marked as failed: harmless.
@@ -94,7 +94,7 @@ v2.0: same parts as v1.0, except:
 
 J1 and J2 are not in the JLCPCB BOM: they are soldered by hand after assembly. J3 on v2.0 is assembled by JLCPCB.
 
-J1 is a standard 1.27 mm male header with 0.4 mm square pins, the size the female socket inside the Shelly is made for: on a new Shelly it holds firmly. It holds loosely, or not at all, on a Shelly whose socket was spread by flashing it with solid wires or needles (see the warning in the [main README](../../README.md#shelly-1-gen3-version)).
+J1 is a standard 1.27 mm male header with 0.4 mm square pins, the size the female socket inside the Shelly is made for: on a new Shelly it holds firmly. It holds loosely, or not at all, on a Shelly whose socket was spread by flashing it with solid wires or needles (see the warning in the [Shelly 1 Gen3 version](../../docs/en/hardware.md#shelly-1-gen3-version)).
 
 ## Ordering from JLCPCB
 

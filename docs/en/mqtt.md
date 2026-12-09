@@ -1,0 +1,87 @@
+# MQTT
+
+[← CoperniTherm](../../README.md) · **English** · [Italiano](../it/mqtt.md)
+
+Setup in *Settings → MQTT broker*: enable, address (also `host:port` or `mqtt://host`; empty with the [built-in MQTT server](#built-in-mqtt-server-multi-zone) on in this thermostat = 127.0.0.1), port, user, password (write-only), security, hostname verification, client ID, topic prefix, publish interval, *retained* messages yes/no. Changes are applied automatically after 2 s, without restarting.
+
+Security:
+- **None**: plain TCP (port 1883).
+- **TLS (CA bundle)**: broker with a certificate from a public CA (Let's Encrypt, HiveMQ Cloud, …), port 8883.
+- **TLS (custom CA)**: paste the PEM certificate of your own CA into `components/tstat/tstat_mqtt_ca.h` and rebuild.
+- **TLS (insecure)**: encrypted but without verifying the server.
+
+Default prefix: `thermostat/<device-name>` (shown in the web UI and in the *MQTT active prefix* entity).
+
+**All published payloads are JSON objects** (in Node-RED a *json* node is enough, or *Output: a parsed JSON object* in the *mqtt in* node). Single-value topics use the same key and type as the matching field in `<prefix>/state`.
+
+| Topic | Payload (example) |
+|---|---|
+| `<prefix>/status` | `{"status":"online"}` / `{"status":"offline"}` (last will), retained if *Retained messages* is on |
+| `<prefix>/state` | all live values: `{"temperature":21.43,"humidity":45.2,"pressure":1013.2,"setpoint":21.0,"enabled":true,"mode":"heat","algorithm":"pid","relay":"ON","relay_output":"OFF","demand":"ON","profile":"heat_pump","output":"mqtt","status":"heating",...}` |
+| `<prefix>/config` | all parameters (password excluded) |
+| `<prefix>/temperature` | `{"temperature":21.43}` (`null` if not available) |
+| `<prefix>/humidity` | `{"humidity":45.2}` |
+| `<prefix>/pressure` | `{"pressure":1017.9,"pressure_sea_level":true,"pressure_source":"ecowitt_relative"}` (hPa; source: `local_absolute`, `local_sea_level`, `mqtt`, `mqtt_sea_level`, `ecowitt_relative`, `ecowitt_absolute`) |
+| `<prefix>/setpoint` | `{"setpoint":21.0}` |
+| `<prefix>/relay` | `{"relay":"ON"}`: MQTT output (stays `OFF` if the output of the profile is *Relay*) |
+| `<prefix>/profile` | `{"profile":"heat_pump","output":"mqtt"}` (`heat_pump` / `boiler` / `custom`; `relay` / `mqtt` / `both` / `opentherm`) |
+| `<prefix>/opentherm` | `{"opentherm":"ok","flow_setpoint":44.5,"boiler_temperature":43.8,"boiler_return":35.2,"boiler_modulation":37,"boiler_flame":true,"boiler_fault":false}`, see [OpenTherm](opentherm.md#opentherm-modulating-boilers) |
+| `<prefix>/enabled` | `{"enabled":true}` |
+| `<prefix>/mode` | `{"mode":"heat"}` |
+| `<prefix>/algorithm` | `{"algorithm":"pid"}` |
+| `<prefix>/status_text` | `{"status":"heating","status_text":"Heating"}` |
+| `<prefix>/source` | `{"source":"ecowitt","source_selected":"ecowitt","fallback":false}` (`sht3x` / `mqtt` / `ecowitt`) |
+| `<prefix>/fault` | `{"fault":false}` |
+| `<prefix>/pid_output` | `{"pid_output":35.2}` |
+| `<prefix>/schedule` | weekly schedule: `{"monday":"17.0,17.0,…,20.0",…,"sunday":"…"}` (24 values per day, hours 00…23) |
+| `<prefix>/event` | events (not retained): `{"event":"relay","state":"ON","relay_output":"OFF","demand":"ON","output":"mqtt","profile":"heat_pump",...}` (`state` = MQTT output), auto-tune results, thermal protection (Shelly), acknowledgements `{"event":"set","key":"setpoint","ok":true}` |
+| `<prefix>/set/<key>` or `<prefix>/<key>/set` | writes one parameter: `21.5`, `"heat"`, `{"setpoint":21.5}` or `{"value":21.5}` |
+| `<prefix>/set` | several parameters in one JSON object |
+
+With *Retained messages* on (default) every topic except `event` is retained, last will included. With it off, no message is retained: at the reconnection after switching it off, the thermostat clears from the broker the values still stored there, by sending an empty retained message on each topic (subscribed clients therefore receive an empty payload once). `<prefix>/state` is published at every change and periodically (*Publish interval*, default 30 s). Changes in quick succession (for example + / − pressed several times, or the dial dragged) give **one** publication, 1.5 s after the last change; the relay instead is published the moment it switches. The single topics (`/relay`, `/temperature`, `/setpoint`, …, `/config`, `/schedule`) are published **once per change of value**: one `/relay` message per switching. On connecting to the broker and with the `refresh` command everything is published again. Messages leave at once and in the order they are generated, from a dedicated task. If a state topic changes again while its previous message is still waiting, for example on a slow network, only the latest value is sent: `<prefix>/relay` never delivers an old state after the new one. Events (`/event`) are all sent, one by one. `<prefix>/relay` and `<prefix>/event` use **QoS 1** (delivery confirmed by the broker), as does the online/offline status; the other topics QoS 0. The state topics (`<prefix>/mode`, `<prefix>/relay`, …) are **read-only**: commands always go to `/set`, and every command gets an acknowledgement on `<prefix>/event` (`"ok":true` or `false`).
+
+Keys accepted by `set`: `setpoint`, `setpoint_max`, `enabled`, `mode` (heat/cool), `profile` (heat_pump/boiler/custom), `output` (relay/mqtt/both/opentherm), `flow_min`, `flow_max` (°C, OpenTherm), `ot_disabling_action` (disable_and_zero/zero_setpoint/disable), `ot_immergas_fix`, `ot_summer_winter_mode`, `ot_heating_state_as_summer_winter`, `ot_dhw_blocking`, `ot_ch2_always_enabled`, `ot_duplicate_heating_to_ch2`, `ot_sync_max_temp` (true/false), `ot_member_id`, `ot_master_flags` (0–255), `ot_max_modulation` (0–100, OpenTherm compatibility), `algorithm` (hysteresis/pid), `hysteresis`, `kp`, `ki`, `kd`, `pid_cycle_time`, `min_on_time`, `min_off_time`, `autotune` (start/stop), `autotune_rule`, `autotune_noise_band`, `autotune_max_rise`, `autotune_max_fall` (hours, 1–24), `autotune_cycles` (1–5), `sensor_source` (sht3x/mqtt/ecowitt), `sensor_topic`, `ecowitt_topic`, `ecowitt_sensor` (gateway/ch1…ch8/outdoor), `ecowitt_pressure` (relative/absolute), `ecowitt_http` (true/false), `ecowitt_http_port`, `sensor_timeout`, `sht_temp_offset`, `sht_hum_offset`, `mqtt_temp_offset`, `mqtt_hum_offset` (also used for Ecowitt), `altitude` (m), `sea_level_local`, `sea_level_mqtt` (true/false), `publish_interval`, `status_led` (true/false, also on the Shelly), `input_mode` (Shelly only: disabled/switch/button), `mqtt_enabled`, `mqtt_broker`, `mqtt_port`, `mqtt_username`, `mqtt_password`, `mqtt_client_id`, `topic_prefix`, `mqtt_security` (none/tls_bundle/tls_ca/tls_insecure), `mqtt_verify_hostname`, `mqtt_retain` (true/false), `mqtt_server` (true/false), `mqtt_server_port`, `mqtt_server_username`, `mqtt_server_password`, `relay_inverted` (true/false), `setpoint_mode` (manual/schedule), `ntp_server`, `timezone`, `schedule_monday` … `schedule_sunday` (also `schedule_mon` … `schedule_sun`: 24 comma-separated values), `refresh`, `restart`, `factory_reset` (value `CONFIRM`). The state also contains `setpoint_mode`, `schedule_setpoint` and `schedule_override`.
+
+```bash
+mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set/setpoint -m '{"setpoint":21.5}'
+mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/mode/set -m '{"mode":"cool"}'
+mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set -m '{"mode":"cool","algorithm":"pid"}'
+# external sensor (topic set in "MQTT sensor topic")
+mosquitto_pub -t home/living/sensor -m '{"temperature": 21.37, "humidity": 48.2, "pressure": 1012.8}'
+# Monday program and Schedule mode
+mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set -m '{"schedule_monday":"17,17,17,17,17,17,20,20,20,19,19,19,19,19,19,19,20.5,20.5,20.5,20.5,20.5,20.5,20,17","setpoint_mode":"schedule"}'
+# Ecowitt: external sensor CH1, relative pressure
+mosquitto_pub -t thermostat/smart-thermostat-a1b2c3/set -m '{"sensor_source":"ecowitt","ecowitt_topic":"ecowitt/gw3000","ecowitt_sensor":"ch1","ecowitt_pressure":"relative"}'
+```
+
+## Built-in MQTT server (multi-zone)
+
+Many houses have no MQTT broker, and adding a Raspberry Pi with Mosquitto only for the thermostats is a complication nobody wants. This is why the firmware contains a small **MQTT broker**: it is switched on on **one** thermostat only (*Settings → MQTT server*), and all the other devices connect to it.
+
+```
+Ecowitt gateway ──MQTT──►  thermostat A (MQTT server + client 127.0.0.1)
+                              ▲            ▲
+                thermostat B ─┘            └─ thermostat C … (up to 16 clients in all)
+```
+
+Setup:
+
+1. **Thermostat with the server**: *MQTT server* on, port (default 1883), optional user and password (empty = anonymous access). In *MQTT broker*: *MQTT enabled* on and an **empty address**: the thermostat connects to itself (127.0.0.1), with the port and the credentials of the server. Writing `127.0.0.1` or `localhost` works too.
+2. **Other thermostats**: *MQTT broker* = IP of the thermostat with the server, same port, user and password of the server if set. Each one has its automatic prefix `thermostat/<device-name>`, so they do not step on each other.
+3. **Ecowitt gateway with MQTT** (GW1200, GW2000, GW3000 with a recent firmware): in the MQTT section of the gateway, host = IP of the thermostat with the server, port, topic (e.g. `ecowitt/gw3000`), interval shorter than the *Remote sensor timeout*. On all thermostats: source **Ecowitt**, the same *Ecowitt topic*, and each one its own sensor (CH1…CH8).
+4. **Gateway without MQTT** (GW1000, GW1100): *Customized* HTTP upload to the thermostat with the server, as described in [Ecowitt](sensors.md#ecowitt). The thermostat uses the data and **republishes** it on the broker on the *Ecowitt topic* (with the wildcards replaced by `http`: `ecowitt/#` → `ecowitt/http`), so it reaches the other thermostats too.
+
+![MQTT server card](../img/mqtt_server.png)
+
+The *MQTT server* card of the web UI shows the state, the list of connected clients (entities *MQTT server status* and *MQTT server clients*) and the values to set in the other devices. Node-RED, Home Assistant or MQTT Explorer can connect to the server as well.
+
+Good to know:
+
+- **Fixed address**: the other thermostats and the gateway find the server through its IP address. Make a **DHCP reservation** in the router for the thermostat with the server, once, at installation time.
+- **A single central point**: if the thermostat with the server switches off or restarts, the others lose the Ecowitt data. After the *Remote sensor timeout* they do what they always do: the thermostats with an ENV III switch to the local sensor, the others keep the relay off (sensor fault). When the server comes back, everyone reconnects by itself. Put the server on the thermostat with the most reliable power supply.
+- **Clients**: up to 16 (`mqtt_server_max_clients` under `tstat:` in the YAML, 1 to 16); the 17th gets the "server unavailable" refusal. A client that reconnects with the same client ID takes the place of the old connection.
+- **Protocol**: MQTT 3.1, 3.1.1 and 5; wildcards `+` and `#`, last will, retained messages, keepalive enforced (connection closed and last will sent after 1.5 times the keepalive without traffic). Messages are delivered with **QoS 0**; QoS 1 and 2 publications are accepted and acknowledged. Persistent sessions (clean session = 0): the server remembers the subscriptions, not the messages. No TLS, shared subscriptions or topic aliases (MQTT 5).
+- **Retained messages**: kept in RAM, up to 128 topics and 24 KB; they are lost when the server restarts, but every thermostat publishes everything again when it reconnects.
+- **Slow clients**: if a client does not read its messages, the server slows down the publishers instead of piling up memory. If that client's queue has not moved after 8 s, it is disconnected.
+- **Security**: the server listens on the whole local network. Without a user, anyone on the LAN can read and send commands to the thermostats, as already happens with the web UI without a password. With user and password, every client must authenticate.
+- Changing port, user or password restarts the server and closes all connections, which come back by themselves within a few seconds.

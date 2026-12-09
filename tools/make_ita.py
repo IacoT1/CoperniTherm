@@ -229,37 +229,59 @@ rows = "\n".join(f"| {en} | {it} |" for en, it in T.NAMES.items() if en != it)
 # the Italian tree has only the Italian README (README.it.md of the English tree)
 s = read("README.it.md")
 os.remove(os.path.join(DST, "README.it.md"))
-s = s.replace("\n## Funzioni\n", f"""
+s = s.replace("\n## Funzioni\n", """
 ## Versione italiana
+
+Interfaccia web, nomi delle entità di Home Assistant, opzioni dei menu e testi di stato in italiano; topic, chiavi e valori MQTT uguali alla versione inglese. Prima di installarla su un termostato che ha la versione inglese leggi [Versione italiana](docs/it/versione-italiana.md): le impostazioni sono salvate per nome.
+
+## Funzioni
+""", 1)
+need("docs/it/versione-italiana.md" in s, "README.md: '## Funzioni' not found")
+s = s.replace("# CoperniTherm – termostato smart per ESPHome\n",
+              "# CoperniTherm – termostato smart per ESPHome (versione italiana)\n", 1)
+need("(versione italiana)" in s.split("\n", 1)[0], "README.md: title not found")
+s = fragments(s, [("[English](README.md) · **Italiano**\n\n", "")], "README.md")
+need("tools/" not in s, "README.md: tools/ still mentioned")
+write("README.md", s)
+
+# notes on the Italian edition and the English -> Italian names: a page of their own
+write("docs/it/versione-italiana.md", f"""# Versione italiana
+
+[← CoperniTherm](../../README.md)
 
 Questa versione ha l'interfaccia web, i nomi delle entità di Home Assistant, le opzioni dei menu e i testi di stato in italiano. Topic, chiavi e valori MQTT sono **gli stessi** della versione inglese, quindi i flussi Node-RED funzionano con tutte e due; il log resta in inglese.
 
-I nomi delle entità sono diversi da quelli della versione inglese, e le impostazioni sono salvate per nome: installata su un termostato che aveva la versione inglese, la maggior parte delle impostazioni riparte dai valori iniziali (il WiFi resta). Conviene quindi salvare prima un backup con la versione inglese e ripristinarlo dopo l'aggiornamento (vedi [Backup delle impostazioni](#backup-delle-impostazioni)); le password MQTT vanno reinserite a mano. Oppure installarla su un termostato nuovo.
+I nomi delle entità sono diversi da quelli della versione inglese, e le impostazioni sono salvate per nome: installata su un termostato che aveva la versione inglese, la maggior parte delle impostazioni riparte dai valori iniziali (il WiFi resta). Conviene quindi salvare prima un backup con la versione inglese e ripristinarlo dopo l'aggiornamento (vedi [Backup delle impostazioni](install.md#backup-delle-impostazioni)); le password MQTT vanno reinserite a mano. Oppure installarla su un termostato nuovo.
 
-Nel resto di questo documento i menu e le impostazioni hanno i nomi inglesi; ecco la corrispondenza:
+Nella documentazione i menu e le impostazioni hanno i nomi inglesi; ecco la corrispondenza:
 
 | Inglese | Italiano |
 |---|---|
 {rows}
+""")
 
-## Funzioni
-""", 1)
-s = s.replace("# CoperniTherm – termostato smart per ESPHome\n",
-              "# CoperniTherm – termostato smart per ESPHome (versione italiana)\n", 1)
-need("(versione italiana)" in s.split("\n", 1)[0], "README.md: title not found")
-s = fragments(s, [
-    ("[English](README.md) · **Italiano**\n\n", ""),
-    ("├── tools/make_ita.py            genera la versione italiana (testi in tools/i18n_it.py)\n"
-     "├── tools/set_github.py          inserisce account e nome del repository GitHub nei link\n"
-     "├── tools/shelly1g4-probe.yaml   firmware di prova usato per mappare i pin della Shelly 1 Gen4\n"
-     "├── .github/                     test automatici (GitHub Actions) e moduli per le segnalazioni\n", ""),
-    (" I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, "
-     "che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.", ""),
-    ("; GitHub Actions li riesegue e compila tutti i firmware.", "."),
-], "README.md")
-s = re.sub(r" La \*\*versione italiana\*\* si genera da questa con .*?allineate\.", "", s, count=1)
-need("tools/" not in s, "README.md: tools/ still mentioned")
-write("README.md", s)
+# the Italian pages: back to README.md (the Italian one here), no language switch,
+# nothing about the tools of the English tree
+for f in sorted(os.listdir(os.path.join(DST, "docs", "it"))):
+    p = "docs/it/" + f
+    s = read(p)
+    if f != "versione-italiana.md":
+        s = fragments(s, [("[← CoperniTherm](../../README.it.md) · [English](../en/" + f + ") · **Italiano**",
+                           "[← CoperniTherm](../../README.md)")], p)
+    s = s.replace("(../../README.it.md", "(../../README.md")
+    if f == "development.md":
+        s = fragments(s, [
+            ("├── tools/make_ita.py            genera la versione italiana (testi in tools/i18n_it.py)\n"
+             "├── tools/set_github.py          inserisce account e nome del repository GitHub nei link\n"
+             "├── tools/shelly1g4-probe.yaml   firmware di prova usato per mappare i pin della Shelly 1 Gen4\n"
+             "├── .github/                     test automatici (GitHub Actions) e moduli per le segnalazioni\n", ""),
+            (" I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, "
+             "che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.", ""),
+            ("; GitHub Actions li riesegue e compila tutti i firmware.", "."),
+        ], p)
+        s = re.sub(r" La \*\*versione italiana\*\* si genera da questa con .*?allineate\.", "", s, count=1)
+    need("tools/" not in s, p + ": tools/ still mentioned")
+    write(p, s)
 
 # ---------------------------------------------------------------- done ----
 if problems:

@@ -1,0 +1,74 @@
+# Sviluppo e test
+
+[← CoperniTherm](../../README.it.md) · [English](../en/development.md) · **Italiano**
+
+Struttura del progetto, come viene provato CoperniTherm e come contribuire.
+
+## Struttura del progetto
+
+```
+├── smart-thermostat.yaml        progetto ESP32-S3
+├── thermostat-m5.yaml           progetto M5Stack AtomS3 Lite
+├── thermostat-shelly1g3.yaml    progetto Shelly 1 Gen3 (solo MQTT / Ecowitt)
+├── thermostat-shelly1g4.yaml    progetto Shelly 1 Gen4 (solo MQTT / Ecowitt)
+├── opentherm-boiler-sim.yaml    simulatore di caldaia OpenTherm (banco di prova, M5Stack AtomS3 Lite)
+├── secrets.yaml.example         modello di secrets.yaml (chiavi API, una per progetto)
+├── components/tstat/            componente locale dei termostati (caricato da external_components)
+│   ├── __init__.py              abilita nel build il client MQTT di ESP-IDF e le opzioni TLS
+│   ├── tstat_core.h             logica di controllo (sorgenti, isteresi, PID, auto-tune, OpenTherm, LED)
+│   ├── tstat_mqtt.h             bridge MQTT configurabile a runtime (esp-mqtt)
+│   ├── tstat_http.h             ricevitore HTTP dei dati Ecowitt (server ESP-IDF su porta dedicata)
+│   ├── tstat_broker.h           server MQTT integrato (broker MQTT 3.1 / 3.1.1 / 5 su socket lwIP)
+│   ├── tstat_clock.h            orologio: SNTP con server configurabile, fuso orario, ora dal gateway Ecowitt
+│   └── tstat_mqtt_ca.h          CA personalizzata per "TLS (custom CA)"
+├── components/otsim/            simulatore di caldaia: protocollo OpenTherm lato caldaia e modello termico
+├── www/app.js, www/app.css      WebUI condivisa (incorporata nel firmware come /0.js e /0.css)
+├── hardware/opentherm-adapter-shelly1/  scheda adattatore OpenTherm per Shelly 1 Gen3 / Gen4, v1.0 e v2.0 con Grove (KiCad, Gerber, file per JLCPCB)
+├── docs/                        pagine della documentazione (en, it) e immagini
+├── tests/                       simulazioni e test usati per la verifica (non servono per compilare)
+├── tools/make_ita.py            genera la versione italiana (testi in tools/i18n_it.py)
+├── tools/set_github.py          inserisce account e nome del repository GitHub nei link
+├── tools/shelly1g4-probe.yaml   firmware di prova usato per mappare i pin della Shelly 1 Gen4
+├── .github/                     test automatici (GitHub Actions) e moduli per le segnalazioni
+└── LICENSE                      licenza MIT
+```
+
+I quattro YAML dei termostati differiscono solo per l'hardware (le Shelly in più hanno l'ingresso SW, un solo LED al posto di quello RGB, l'ENV III solo tramite l'adattatore OpenTherm v2.0, e una protezione termica sull'NTC della Gen3 o sulla temperatura del chip della Gen4): una modifica a `components/` o `www/` vale per tutti (ricompilare i firmware). La WebUI mostra solo i campi delle entità presenti sul dispositivo. La **versione italiana** si genera da questa con `python3 tools/make_ita.py` (crea `../thermostat-esphome-ita`): lo script traduce interfaccia, nomi delle entità, opzioni e testi di stato e segnala ogni testo inglese che non trova più, così le due versioni restano allineate.
+
+## Verifica effettuata
+
+**Sull'hardware reale** (ESPHome 2026.11):
+- le quattro versioni compilate, installate e in uso: ESP32-S3, M5Stack AtomS3 Lite, Shelly 1 Gen3 e Shelly 1 Gen4 (ingresso SW, tasto, relè e LED verificati, piedinatura dell'header misurata con firmware di prova); la Shelly 1 Gen4 con un gateway Ecowitt e un broker MQTT, dicembre 2026;
+- un gateway Ecowitt come sorgente di temperatura, anche attraverso il server MQTT integrato acceso su una Shelly, a cui erano collegati il gateway, un M5 e una seconda Shelly;
+- l'interfaccia e il programma settimanale mostrati a un installatore termoidraulico;
+- l'uscita OpenTherm di un termostato M5 con il [simulatore di caldaia](opentherm.md#simulatore-di-caldaia-opentherm-banco-di-prova) su un secondo AtomS3 Lite, collegati GPIO–GPIO con resistenze da 1 kΩ: 1511 richieste e 1511 risposte in 12 minuti, nessun errore di ricezione; il termostato ha mostrato stato, setpoint di mandata, mandata e ritorno, modulazione e fiamma. I comandi del simulatore hanno dato sul termostato: *Boiler fault* → stato *Boiler fault*; *Hot water tap open* → *flame on · hot water*, modulazione 100 %; *No response* → *No response from the boiler*, con mandata, ritorno, modulazione, fiamma e guasto vuoti finché il simulatore non risponde di nuovo; *Optional readings missing* → ritorno e modulazione vuoti. Dopo circa 5600 richieste in 35 minuti, ancora nessun errore di ricezione;
+- il [backup delle impostazioni](install.md#backup-delle-impostazioni): un backup di un M5 ripristinato sullo stesso M5 dopo un reset di fabbrica (password reinserite a mano) e su una Shelly 1 Gen3, dove le impostazioni che la Shelly non ha sono state ignorate.
+
+**Non ancora provati sull'hardware**: l'uscita OpenTherm con una caldaia reale, e quindi un adattatore OpenTherm su una linea vera; la [scheda adattatore](../../hardware/opentherm-adapter-shelly1/) di questo progetto (versione 1.0: funziona al banco, non ancora provata su una caldaia; versione 2.0 con connettore Grove: schede in produzione).
+
+**Sul PC**, a ogni modifica (`sh tests/run_tests.sh`, `sh tests/run_ui_tests.sh`, GitHub Actions):
+- la logica di controllo con una simulazione termica (isteresi, auto-tune e PID in riscaldamento e raffreddamento, fail-safe, fallback MQTT/Ecowitt → ENV III, protezione termica, colori LED e lampeggi del LED della Shelly);
+- l'uscita OpenTherm con un modello di caldaia: dopo l'assestamento la temperatura resta a 20,00 ± 0,01 °C con la caldaia sempre accesa e la mandata che modula tra 43,8 e 44,2 °C (nessuna accensione o spegnimento in 6 ore); mandata 0 con stanza calda, guasto del sensore e modo *Cooling*; auto-tune alla mandata massima; stati della linea OpenTherm;
+- il simulatore di caldaia contro un modello di come il componente `opentherm` di ESPHome scrive e legge la linea (bit da 500 µs; ricezione campionata ogni 200 µs con le stesse regole di decisione): 3000 messaggi in ogni direzione con fasi del timer casuali, ritardi d'interrupt fino a 150 µs e jitter in trasmissione fino a 60 µs; poi la caldaia simulata attraverso il protocollo (assestamento della mandata, cicli sotto la potenza minima, guasto, letture mancanti, acqua calda, ID sconosciuti, perdita del collegamento);
+- tutte le lambda dei cinque YAML e gli header C++, compilati con g++ contro interfacce ESPHome/ESP-IDF ricostruite (l'ambiente in cui il codice è stato scritto non ha ESPHome);
+- il bridge MQTT con un client esp-mqtt simulato (sanitizer attivi), compreso il parsing del payload Ecowitt GW3000 e il flag retained;
+- il ricevitore HTTP Ecowitt con un server ESP-IDF simulato (POST frammentato, payload nel percorso, richieste errate, cambio porta);
+- il server MQTT integrato su socket reali con un client MQTT scritto apposta (73 controlli, anche con AddressSanitizer): client 3.1 / 3.1.1 / 5, wildcard, retained, last will, keepalive, QoS 1 e 2, autenticazione, limite di client, sostituzione per client ID, sessioni persistenti, pacchetti frammentati e grandi, client lenti, inoltro dei dati Ecowitt HTTP, cambio porta;
+- il programma settimanale (lettura/scrittura dei giorni, override, cambi di fascia, pausa durante l'auto-tune, limite del setpoint massimo) e la conversione di `dateutc`;
+- i profili di regolazione: valori di fabbrica, salvataggio come testo, passaggio da un profilo all'altro e ritorno, adozione delle impostazioni esistenti dopo l'aggiornamento, valori fuori scala, auto-tune interrotto al cambio di profilo;
+- la WebUI in Chrome headless contro un server che imita l'API web_server v3 di ESPHome (desktop e mobile, URL per object_id e per nome, set di entità ESP32-S3/M5 e Shelly, pagina Schedule, scheda OpenTherm, backup e ripristino delle impostazioni sullo stesso termostato e su un altro).
+
+GitHub Actions compila inoltre tutti i firmware, e il firmware di prova della Gen4, con ESPHome 2026.11.2.
+
+## Come viene provato
+
+- ogni affermazione della documentazione deve poter essere controllata: la sezione [Verifica effettuata](#verifica-effettuata) distingue ciò che è stato provato sull'hardware reale da ciò che è stato provato solo in simulazione;
+- i test della cartella `tests/` sono il metodo di lavoro: simulazione termica del controllo, interfaccia web in un browser contro un server che imita ESPHome, server MQTT su socket reali, linea OpenTherm. Si rieseguono a ogni modifica con GitHub Actions, insieme alla compilazione di tutti i firmware con ESPHome;
+- l'hardware reale ha trovato ciò che la simulazione non poteva trovare: la piedinatura dell'header della Shelly 1 Gen3 e della Gen4 è stata misurata con firmware di prova scritti apposta, e il filtro dell'ingresso SW è stato corretto dopo una prova sul dispositivo;
+- dal confronto con un installatore termoidraulico sono nati il server MQTT integrato (molte case non hanno un broker), il relè invertito (valvole di zona normalmente aperte) e l'uscita OpenTherm.
+
+## Contribuire
+
+- **OpenTherm**: chi ha una caldaia OpenTherm può aprire una segnalazione con il modulo [*OpenTherm report*](https://github.com/IacoT1/CoperniTherm/issues/new/choose): marca e modello, adattatore, stato mostrato, letture disponibili, la riga *Link* di *Settings → OpenTherm boiler* (richieste, risposte mancate, pausa più lunga), le opzioni di compatibilità che hai cambiato e qualche riga di log. È utile anche sapere che funziona con le impostazioni predefinite. Lo stesso modulo serve per le segnalazioni sulla [scheda adattatore](../../hardware/opentherm-adapter-shelly1/).
+- **Problemi**: modulo *Problem report*, con scheda, versione del firmware e di ESPHome, log.
+- **Modifiche al codice**: prima della pull request, `sh tests/run_tests.sh` e `sh tests/run_ui_tests.sh`; GitHub Actions li riesegue e compila tutti i firmware. I testi dell'interfaccia sono in inglese; la versione italiana si genera con `python3 tools/make_ita.py`, che segnala i testi nuovi da tradurre in `tools/i18n_it.py`.

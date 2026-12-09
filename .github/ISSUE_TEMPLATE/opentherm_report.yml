@@ -83,7 +83,7 @@ body:
       label: Compatibility options changed from the default
       description: |
         Settings, OpenTherm boiler, Boiler compatibility (OTGateway options). Write "none" if all are at the default,
-        and say which problem each change solved (see the Boiler compatibility section of the README).
+        and say which problem each change solved (see Boiler compatibility in the documentation, docs/en/boilers.md).
       placeholder: "none / Fix for Immergas boilers: on (before, the boiler ignored the setpoint)"
   - type: dropdown
     id: follows
