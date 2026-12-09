@@ -523,6 +523,28 @@ static void test_link() {
   CHECK(h.guard.left_out_list(h.now) == "28", "a Data-ID ignored by an answering boiler is still left out");
 }
 
+static void test_same_millisecond() {
+  std::printf("== time stamps taken in the same millisecond (millis() | 1)\n");
+  // the firmware's control step can run in the same millisecond as the
+  // request or the answer it looks at: the stamp (t | 1) is then 1 ms ahead
+  OtGuard g;
+  OtOptions o;
+  uint8_t type = OT_READ_DATA, id = 0, hb = 0x02, lb = 0;
+  g.before_send(type, id, hb, lb, 400000, o);  // last request at 400001
+  CHECK(!g.stalled(400000, 120000), "a request sent in the same millisecond is not a 2-minute stall");
+  CHECK(g.stalled(400000 + 121000, 120000), "a real 2-minute stall is still seen");
+  g.on_response(OT_READ_ACK, 0, 0, 0, 500000);  // status answer at 500001
+  CHECK(g.link_up(500000), "an answer in the same millisecond: link up");
+  CHECK(g.status_gap_ms(500000) < 1000, "an answer in the same millisecond: no huge status gap");
+  CHECK(ot_link(true, 600000, 600001, false) == OT_OK, "OpenTherm status: an answer in the same millisecond is connected");
+  CHECK(!ot_silent(600000, 600001), "an answer in the same millisecond does not clear the boiler readings");
+  Sample smp;
+  smp.set(21.5f, 700001);
+  CHECK(smp.fresh(700000, 5000), "a reading taken in the same poll is fresh");
+  CHECK(elapsed_ms(1000, 1001) == 0 && elapsed_ms(1001, 1000) == 1 && elapsed_ms(5, 0xFFFFFFF0u) == 21,
+        "elapsed_ms: 0 when the stamp is later, wraps around millis()");
+}
+
 int main() {
   test_f88();
   test_normal();
@@ -537,6 +559,7 @@ int main() {
   test_member_id();
   test_counters();
   test_link();
+  test_same_millisecond();
   std::printf("OPENTHERM GUARD: %d checks, %d failures%s\n", checks, failures, failures ? "" : " - ALL PASSED");
   return failures ? 1 : 0;
 }

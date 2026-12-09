@@ -162,6 +162,13 @@ inline const char *ecowitt_sensor_key(int i) {
 
 template<typename T> inline T clampv(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// Milliseconds from t to now; 0 when t is later than now.  Time stamps are
+// often taken with millis() | 1 (0 = never) or in a callback that runs after
+// `now` was read, so t can be 1 ms or a few ms ahead of now: a plain unsigned
+// now - t would then be about 49 days (a false timeout, a stale reading, a
+// stall that is not there).
+inline uint32_t elapsed_ms(uint32_t now, uint32_t t) { return (int32_t) (now - t) > 0 ? now - t : 0; }
+
 // --------------------------------------------------------------- Sources ----
 struct Sample {
   float v = NAN;
@@ -173,7 +180,7 @@ struct Sample {
     t = now;
     has = true;
   }
-  bool fresh(uint32_t now, uint32_t max_age_ms) const { return has && (uint32_t) (now - t) <= max_age_ms; }
+  bool fresh(uint32_t now, uint32_t max_age_ms) const { return has && elapsed_ms(now, t) <= max_age_ms; }
 };
 
 inline bool plausible_temperature(float t) { return !std::isnan(t) && t > -40.0f && t < 125.0f; }
@@ -440,7 +447,7 @@ class AutoTune {
       // relay ON heats (heating) or cools (cooling): which way the temperature should go now
       const bool rising = on_ == (sign_ > 0);
       const uint32_t limit = rising ? rise_ms_ : fall_ms_;
-      if ((uint32_t) (now - last_switch_) > limit) {
+      if (elapsed_ms(now, last_switch_) > limit) {
         state = TUNE_FAILED;
         std::snprintf(message, sizeof(message), "Failed: temperature did not %s within %u h (relay %s)",
                       rising ? "rise above setpoint + band" : "fall below setpoint - band", (unsigned) (limit / HOUR_MS),
@@ -604,7 +611,7 @@ class Controller {
     const bool valid = plausible_temperature(temp);
     if (valid) had_valid_ = true;
     // grace period only until the very first valid reading after boot
-    starting_ = !valid && !had_valid_ && (uint32_t) (now - boot_ms_) < STARTUP_GRACE_MS;
+    starting_ = !valid && !had_valid_ && elapsed_ms(now, boot_ms_) < STARTUP_GRACE_MS;
     fault_ = !valid && !starting_;
     const float sign = (s.dir == DIR_HEAT) ? 1.0f : -1.0f;
 
@@ -647,8 +654,8 @@ class Controller {
           hyst_ = false;
         want = hyst_;
       } else {
-        if (pid_first_ || (uint32_t) (now - last_pid_) >= PID_PERIOD_MS) {
-          float dt = pid_first_ ? PID_PERIOD_MS / 1000.0f : (float) (now - last_pid_) / 1000.0f;
+        if (pid_first_ || elapsed_ms(now, last_pid_) >= PID_PERIOD_MS) {
+          float dt = pid_first_ ? PID_PERIOD_MS / 1000.0f : (float) elapsed_ms(now, last_pid_) / 1000.0f;
           if (dt > 120.0f) dt = PID_PERIOD_MS / 1000.0f;  // after a long pause
           u_ = pid.update(s.setpoint, temp, dt, sign);
           last_pid_ = now;
@@ -672,7 +679,7 @@ class Controller {
     if (force_off) {
       relay_ = false;
     } else if (want != relay_) {
-      const uint32_t since = now - last_change_;
+      const uint32_t since = elapsed_ms(now, last_change_);
       if (want && since >= s.min_off_ms) relay_ = true;
       if (!want && since >= s.min_on_ms) relay_ = false;
     }
@@ -826,7 +833,7 @@ inline bool led_mono(uint32_t now, const LedInputs &in) {
 // over OpenTherm; `last_rx` = millis() of the last boiler response (0 = none).
 enum OtLink : uint8_t { OT_UNUSED = 0, OT_CONNECTED_UNUSED, OT_WAITING, OT_NO_RESPONSE, OT_FAULT, OT_OK };
 inline OtLink ot_link(bool used, uint32_t now, uint32_t last_rx, bool fault, uint32_t timeout_ms = 30000) {
-  const bool comm = last_rx != 0 && (uint32_t) (now - last_rx) < timeout_ms;
+  const bool comm = last_rx != 0 && elapsed_ms(now, last_rx) < timeout_ms;
   if (!used) return comm ? OT_CONNECTED_UNUSED : OT_UNUSED;
   if (!comm) return (last_rx == 0 && now < 60000) ? OT_WAITING : OT_NO_RESPONSE;
   return fault ? OT_FAULT : OT_OK;
@@ -834,7 +841,7 @@ inline OtLink ot_link(bool used, uint32_t now, uint32_t last_rx, bool fault, uin
 // The boiler answered before but has been silent for timeout_ms: its last
 // readings are no longer true and are cleared (unknown) until it answers again.
 inline bool ot_silent(uint32_t now, uint32_t last_rx, uint32_t timeout_ms = 30000) {
-  return last_rx != 0 && (uint32_t) (now - last_rx) >= timeout_ms;
+  return last_rx != 0 && elapsed_ms(now, last_rx) >= timeout_ms;
 }
 inline const char *ot_link_key(OtLink l) {
   switch (l) {
@@ -1006,9 +1013,9 @@ class OtGuard {
     switch (id) {
       case 0:
         if (type != OT_READ_ACK) break;
-        if (last_status_rx_ == 0 || (uint32_t) (now - last_status_rx_) >= LINK_LOST_MS) link_back_();
+        if (last_status_rx_ == 0 || elapsed_ms(now, last_status_rx_) >= LINK_LOST_MS) link_back_();
         if (last_status_rx_ != 0) {
-          const uint32_t gap = now - last_status_rx_;
+          const uint32_t gap = elapsed_ms(now, last_status_rx_);
           roll_(now);
           if (gap > win_max_) win_max_ = gap;
         }
@@ -1054,14 +1061,14 @@ class OtGuard {
   uint32_t sent() const { return sent_; }
   // the boiler has answered a status request at least once / in the last 30 s
   bool status_heard() const { return last_status_rx_ != 0; }
-  bool link_up(uint32_t now) const { return last_status_rx_ != 0 && (uint32_t) (now - last_status_rx_) < LINK_LOST_MS; }
+  bool link_up(uint32_t now) const { return last_status_rx_ != 0 && elapsed_ms(now, last_status_rx_) < LINK_LOST_MS; }
   uint32_t answered() const { return rx_; }
   uint32_t missed() const { return missed_; }
   // longest gap between two status answers in the last 1-2 minutes, the
   // current one included (it grows while the boiler is silent); 0 = none yet
   uint32_t status_gap_ms(uint32_t now) {
     roll_(now);
-    const uint32_t cur = last_status_rx_ != 0 ? now - last_status_rx_ : 0;
+    const uint32_t cur = last_status_rx_ != 0 ? elapsed_ms(now, last_status_rx_) : 0;
     return std::max(std::max(prev_max_, win_max_), cur);
   }
   bool left_out(uint8_t id, uint32_t now) const { return until_[id] != 0 && (int32_t) (until_[id] - now) > 0; }
@@ -1075,7 +1082,7 @@ class OtGuard {
     return s;
   }
   // the hub has stopped sending (it is marked failed after a timer error)
-  bool stalled(uint32_t now, uint32_t timeout_ms) const { return last_send_ != 0 && (uint32_t) (now - last_send_) > timeout_ms; }
+  bool stalled(uint32_t now, uint32_t timeout_ms) const { return last_send_ != 0 && elapsed_ms(now, last_send_) > timeout_ms; }
   OtSetpointCheck setpoint_check() const { return sp_check_; }
   float requested_setpoint() const { return req_setpoint_; }
   float accepted_setpoint() const { return accepted_; }
@@ -1122,8 +1129,8 @@ class OtGuard {
   }
   bool slave_due_(uint32_t now) const {
     if (last_status_rx_ == 0) return false;  // the boiler has not answered yet
-    if (have_slave_ && slave_at_ != 0 && (uint32_t) (now - slave_at_) < REINIT_MS) return false;
-    return slave_try_ == 0 || (uint32_t) (now - slave_try_) >= RETRY_MS;
+    if (have_slave_ && slave_at_ != 0 && elapsed_ms(now, slave_at_) < REINIT_MS) return false;
+    return slave_try_ == 0 || elapsed_ms(now, slave_try_) >= RETRY_MS;
   }
   // ID 2: sent when "Master member ID" is set; "Master flags" 0 = the boiler's own (ID 3)
   uint16_t member_data_(const OtOptions &o) const {
@@ -1134,7 +1141,7 @@ class OtGuard {
     if (o.member_id == 0 || last_status_rx_ == 0) return false;   // not set, or no answer from the boiler yet
     if (o.master_flags == 0 && !have_slave_) return false;         // its flags are needed first
     if (member_try_ == 0 || member_data_(o) != member_sent_) return true;
-    return (uint32_t) (now - member_try_) >= (member_ok_ ? REINIT_MS : RETRY_MS);
+    return elapsed_ms(now, member_try_) >= (member_ok_ ? REINIT_MS : RETRY_MS);
   }
   // first status answer, or the first after a silence of 30 s or more (boiler
   // switched on, cable plugged in): every reading is asked again at once, and
@@ -1147,8 +1154,8 @@ class OtGuard {
   void roll_(uint32_t now) {
     if (win_start_ == 0) {
       win_start_ = now | 1;
-    } else if ((uint32_t) (now - win_start_) >= GAP_WINDOW_MS) {
-      prev_max_ = (uint32_t) (now - win_start_) >= 2 * GAP_WINDOW_MS ? 0 : win_max_;
+    } else if (elapsed_ms(now, win_start_) >= GAP_WINDOW_MS) {
+      prev_max_ = elapsed_ms(now, win_start_) >= 2 * GAP_WINDOW_MS ? 0 : win_max_;
       win_max_ = 0;
       win_start_ = now | 1;
     }

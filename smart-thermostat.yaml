@@ -52,7 +52,7 @@ esphome:
   comment: "Smart thermostat - ENV III / MQTT sensor, hysteresis / PID"
   project:
     name: "custom.smart-thermostat"
-    version: "1.13.2"
+    version: "1.13.3"
   on_boot:
     - priority: 600
       then:
@@ -307,7 +307,7 @@ light:
             auto &ctl = tstat::controller();
             tstat::LedInputs in;
             in.factory_reset = id(factory_reset_pending);
-            in.reset_holding = id(reset_hold_start) != 0 && (now - id(reset_hold_start)) > 1000;
+            in.reset_holding = id(reset_hold_start) != 0 && tstat::elapsed_ms(now, id(reset_hold_start)) > 1000;
             in.ota = id(ota_in_progress);
             in.ap = captive_portal::global_captive_portal != nullptr &&
                     captive_portal::global_captive_portal->is_active();
@@ -2512,7 +2512,7 @@ interval:
               id(ot_max_ch_setpoint).publish_state(NAN);  // written, not read: the boiler's maximum is unknown
             // diagnostics: RAM only (nothing goes to flash), once a minute, only when changed
             static uint32_t last_diag = 0;
-            if (last_diag == 0 || now - last_diag >= 60000) {
+            if (last_diag == 0 || tstat::elapsed_ms(now, last_diag) >= 60000) {
               last_diag = now | 1;
               const std::string n = s.analog ? tstat::ot_notice(g, now, id(flow_temp_max).state) : std::string();
               if (!id(ot_notice).has_state() || id(ot_notice).state != n) id(ot_notice).publish_state(n);
@@ -2525,10 +2525,9 @@ interval:
               changed(id(ot_status_gap), g.status_heard() ? g.status_gap_ms(now) / 1000.0f : NAN);  // unknown until the boiler answers
               changed(id(ot_boiler_member), g.boiler_member_id() < 0 ? NAN : (float) g.boiler_member_id());
             }
-            // ESPHome's OpenTherm component can stop sending for good (its timer stops:
-            // seen with nothing on the input, where every request ends at once).  With a
-            // boiler that has answered since the start: restart, so that the boiler is
-            // driven again.  With nothing connected a restart would only repeat itself:
+            // after a rare internal error ESPHome's OpenTherm component stops for good.
+            // With a boiler that has answered since the start: restart, so that the
+            // boiler is driven again.  With nothing connected a restart would not help:
             // a warning in the log, once.
             static bool restarting = false, stall_logged = false;
             if (s.analog && !restarting && now > 300000 && g.stalled(now, 120000)) {
@@ -2687,7 +2686,7 @@ interval:
             }
             if (payload.find('=') != std::string::npos) {
               static uint32_t last_warn = 0;
-              if (last_warn == 0 || millis() - last_warn > 300000) {
+              if (last_warn == 0 || tstat::elapsed_ms(millis(), last_warn) > 300000) {
                 last_warn = millis() | 1;
                 ESP_LOGW("tstat", "Ecowitt data from %s has no value for sensor '%s'", origin, tstat::ecowitt_sensor_key(ch));
               }
