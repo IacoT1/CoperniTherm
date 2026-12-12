@@ -13,6 +13,8 @@ A small board that connects a Shelly 1 Gen3 or Gen4 running CoperniTherm ([`ther
 Reports on real boilers, good or bad, are welcome: see [Contributing](../../docs/en/development.md#contributing).
 
 <p><img src="v1.0/docs/photo_shelly1g4_perspective.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4"> <img src="v1.0/docs/photo_shelly1g4_top.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4, top view"> <img src="v1.0/docs/photo_shelly1g4_side.jpg" width="320" alt="v1.0 on a Shelly 1 Gen4, side view"></p>
+<p><img src="v2.0/docs/photo_shelly1g4_env3.jpg" width="320" alt="v2.0 on a Shelly 1 Gen4 with the ENV III"> <img src="v2.0/docs/photo_board_env3.jpg" width="320" alt="v2.0 with the ENV III"> <img src="v2.0/docs/photo_board.jpg" width="320" alt="v2.0, top view"></p>
+<p><img src="v2.0/docs/photo_shelly1g3_g4.jpg" width="640" alt="v2.0 on a Shelly 1 Gen3 (left) and a Shelly 1 Gen4 (right)"></p>
 <p><img src="v2.0/docs/board_top.png" width="480" alt="v2.0 top side render"> <img src="v2.0/docs/board_bottom.png" width="480" alt="v2.0 bottom side render"></p>
 
 ## Circuit
