@@ -10,7 +10,7 @@
 
 You need an OpenTherm adapter, for example the *OpenTherm Adapter* by Ihor Melnyk (two PC817 optocouplers: the boiler side is powered by the OpenTherm line, the thermostat side by the 3.3 V of the board) or a compatible one.
 
-For the **Shelly 1 Gen3 and Gen4** this project has its own adapter board with the same circuit (v1.0 34 × 28.5 mm, v2.0 36.5 × 32 mm): it plugs straight into the 7-pin header and has a screw terminal for the two OpenTherm wires. KiCad files, Gerbers and the files for an assembled order at JLCPCB are in [`hardware/opentherm-adapter-shelly1`](../../hardware/opentherm-adapter-shelly1/). Version 1.0 works on the bench and has not yet been tested with a real boiler; version 2.0 adds a Grove connector for the ENV III and other I²C modules (boards in production, December 2026).
+For the **Shelly 1 Gen3 and Gen4** this project has its own adapter board with the same circuit (v1.0 34 × 28.5 mm, v2.0 36.5 × 32 mm): it plugs straight into the 7-pin header and has a screw terminal for the two OpenTherm wires. KiCad files, Gerbers and the files for an assembled order at JLCPCB are in [`hardware/opentherm-adapter-shelly1`](../../hardware/opentherm-adapter-shelly1/). Both versions work on the bench and have not yet been tested with a real boiler; version 2.0 adds a Grove connector for the ENV III and other I²C modules.
 
 | Adapter | Thermostat |
 |---|---|

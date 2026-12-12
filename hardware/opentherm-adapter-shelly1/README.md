@@ -4,7 +4,7 @@ A small board that connects a Shelly 1 Gen3 or Gen4 running CoperniTherm ([`ther
 
 | | [v1.0](v1.0/) | [v2.0](v2.0/) |
 |---|---|---|
-| Status | **works**: assembled boards tested on the bench (December 2026), not yet on a real boiler | assembled boards in production (December 2026), not yet tested |
+| Status | **works**: assembled boards tested on the bench (December 2026), not yet on a real boiler | **works**: assembled boards tested on the bench (December 2026) on a Shelly 1 Gen3 and a Gen4, with the ENV III; not yet on a real boiler |
 | OpenTherm | yes | yes, same circuit |
 | Grove connector (I²C) | — | yes: ENV III and other 3.3 V I²C modules |
 | Polarity-free input | DF10S bridge rectifier | two BAV99 dual diodes (same bridge, smaller) |

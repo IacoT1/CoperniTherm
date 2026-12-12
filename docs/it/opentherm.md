@@ -10,7 +10,7 @@
 
 Serve un adattatore OpenTherm, ad esempio l'*OpenTherm Adapter* di Ihor Melnyk (due optoisolatori PC817: il lato caldaia è alimentato dalla linea OpenTherm, il lato termostato dai 3,3 V della scheda) o un modello compatibile.
 
-Per la **Shelly 1 Gen3 e Gen4** questo progetto ha una propria scheda adattatore con lo stesso circuito (v1.0 34 × 28,5 mm, v2.0 36,5 × 32 mm): si innesta direttamente sull'header a 7 pin e ha un morsetto a vite per i due fili OpenTherm. File KiCad, Gerber e file per un ordine già montato da JLCPCB sono in [`hardware/opentherm-adapter-shelly1`](../../hardware/opentherm-adapter-shelly1/). La versione 1.0 funziona al banco e non è ancora stata provata con una caldaia reale; la versione 2.0 aggiunge un connettore Grove per l'ENV III e altri moduli I²C (schede in produzione, dicembre 2026).
+Per la **Shelly 1 Gen3 e Gen4** questo progetto ha una propria scheda adattatore con lo stesso circuito (v1.0 34 × 28,5 mm, v2.0 36,5 × 32 mm): si innesta direttamente sull'header a 7 pin e ha un morsetto a vite per i due fili OpenTherm. File KiCad, Gerber e file per un ordine già montato da JLCPCB sono in [`hardware/opentherm-adapter-shelly1`](../../hardware/opentherm-adapter-shelly1/). Entrambe le versioni funzionano al banco e non sono ancora state provate con una caldaia reale; la versione 2.0 aggiunge un connettore Grove per l'ENV III e altri moduli I²C.
 
 | Adattatore | Termostato |
 |---|---|
