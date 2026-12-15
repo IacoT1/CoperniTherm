@@ -56,7 +56,7 @@ esphome:
   comment: "Thermostat M5 (AtomS3 Lite) - ENV III / MQTT sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-m5"
-    version: "1.13.3"
+    version: "1.13.4"
   on_boot:
     - priority: 600
       then:
@@ -2552,8 +2552,8 @@ interval:
           last_phys = phys;
           last_mq = mq_on;
           if (ctl.relay_changed() || out_changed) {
-            ESP_LOGI("tstat", "Output %s: relay %s, MQTT %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.relay() ? "ON" : "OFF",
-                     phys ? "ON" : "OFF", mq_on ? "ON" : "OFF", r.temperature, s.setpoint,
+            ESP_LOGI("tstat", "Output %s: %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.relay() ? "ON" : "OFF",
+                     tstat::output_where(route, phys, mq_on, tset).c_str(), r.temperature, s.setpoint,
                      s.algo == tstat::ALGO_PID ? "PID" : "hysteresis", tstat::profile_key(s.profile));
             auto &m = tstat::mqtt();
             m.publish_changed("relay", tstat::JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);

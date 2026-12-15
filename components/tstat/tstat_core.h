@@ -378,7 +378,7 @@ class AutoTune {
 
   TuneState state = TUNE_IDLE;
   float kp = 0, ki = 0, kd = 0, ku = 0, pu_s = 0, amplitude = 0;
-  char message[112] = "Idle";
+  char message[160] = "Idle";
 
   bool running() const { return state == TUNE_RUNNING; }
   int cycles() const { return n_on_ > 0 ? n_on_ - 1 : 0; }
@@ -516,7 +516,10 @@ class AutoTune {
       return;
     }
     const float d = 0.5f;  // relay output swings 0 <-> 1
-    const float a_eff = (a > nb_ * 1.05f) ? std::sqrt(a * a - nb_ * nb_) : a;
+    // The oscillation did not go past the switching thresholds (typical of a sensor with
+    // 0.1 degC steps): the amplitude measures the band, not the system, and Ku is too low.
+    const bool at_band = !(a > nb_ * 1.05f);
+    const float a_eff = at_band ? a : std::sqrt(a * a - nb_ * nb_);
     ku = 4.0f * d / (float) (M_PI * a_eff);
     pu_s = per;
     amplitude = a;
@@ -543,7 +546,12 @@ class AutoTune {
     ki = clampv(k / ti, 0.0f, 1.0f);
     kd = clampv(k * td, 0.0f, 10000.0f);
     state = TUNE_DONE;
-    std::snprintf(message, sizeof(message), "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)", kp, ki, kd, ku, pu_s);
+    if (at_band)
+      std::snprintf(message, sizeof(message),
+                    "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs). Amplitude = noise band: Ku underestimated, gains on the safe side",
+                    kp, ki, kd, ku, pu_s);
+    else
+      std::snprintf(message, sizeof(message), "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)", kp, ki, kd, ku, pu_s);
   }
 };
 
@@ -1377,6 +1385,25 @@ inline bool route_opentherm(int o) { return o == OUT_OPENTHERM; }
 inline const char *output_key(int o) {
   return o == OUT_RELAY ? "relay" : (o == OUT_MQTT ? "mqtt" : (o == OUT_OPENTHERM ? "opentherm" : "both"));
 }
+// Where the controller output went, for the "Output ON / OFF" log line: only the
+// channels of the active route; with OpenTherm the flow setpoint sent to the boiler
+// (the relay and the MQTT "relay" topic are not used there).
+inline std::string output_where(int route, bool relay_on, bool mqtt_on, float flow_sp) {
+  char b[64];
+  if (route_opentherm(route)) {
+    if (flow_sp > 0)
+      std::snprintf(b, sizeof(b), "OpenTherm, flow setpoint %.1f C", flow_sp);
+    else
+      std::snprintf(b, sizeof(b), "OpenTherm, heating off");
+  } else if (route == OUT_RELAY) {
+    std::snprintf(b, sizeof(b), "relay %s", relay_on ? "ON" : "OFF");
+  } else if (route == OUT_MQTT) {
+    std::snprintf(b, sizeof(b), "MQTT %s", mqtt_on ? "ON" : "OFF");
+  } else {
+    std::snprintf(b, sizeof(b), "relay %s, MQTT %s", relay_on ? "ON" : "OFF", mqtt_on ? "ON" : "OFF");
+  }
+  return b;
+}
 
 enum ProfileId : uint8_t { PROFILE_HEAT_PUMP = 0, PROFILE_BOILER = 1, PROFILE_CUSTOM = 2, PROFILE_COUNT = 3 };
 inline const char *profile_key(int p) {
@@ -1421,7 +1448,7 @@ inline ControlProfile default_profile(int p) {
     // on/off compressor behind a water circuit: few long cycles
     c.output = OUT_MQTT;
     c.hysteresis = 0.3f;
-    c.cycle_min = 30.0f;
+    c.cycle_min = 60.0f;  // with 15 + 15 min minimum times: usable PID output 25-75 %
     c.min_on_s = 900.0f;
     c.min_off_s = 900.0f;
     c.tune_rise_h = 8.0f;

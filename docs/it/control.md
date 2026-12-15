@@ -29,7 +29,8 @@ Finché l'ora non è nota il setpoint resta quello impostato (*Clock not synchro
   Opzioni (Settings → PID → *Auto-tune*, entità *Autotune …* in Home Assistant):
   - *Measured cycles* (1–5, predefinito 3): cicli di oscillazione mediati per il risultato; prima ne viene eseguito uno in più, che serve a stabilizzare e viene scartato. Più cicli danno un risultato più preciso ma una prova più lunga. Se l'oscillazione resta irregolare, il risultato viene accettato comunque dopo 2 × cicli + 4 cicli.
   - *Max rise time* / *Max fall time* (1–24 h, predefinito 4 h): attesa massima perché la temperatura salga sopra setpoint + banda (in riscaldamento: relè ON) o scenda sotto setpoint − banda (relè OFF). Se un limite viene superato la prova fallisce e il messaggio indica quale. Non c'è un limite complessivo: la durata è data dai cicli e dai tempi reali del sistema. Gli impianti molto lenti (accumulo, pannelli radianti, case ben isolate) richiedono limiti più lunghi; meglio aumentare un po' la banda piuttosto che usare 1 solo ciclo.
-- **Minimum on / off time** (default 60 s): protezione dai cicli brevi (caldaie, compressori). Si applica anche al primo avvio; non trattiene il relè in caso di guasto.
+  - Se la temperatura non supera mai setpoint ± banda di più di un passo del sensore (tipico con letture a passi di 0,1 °C), il risultato termina con *Amplitude = noise band*: l'ampiezza misurata è la banda stessa, Ku risulta troppo basso e i guadagni sono prudenti. Un sensore a passi più fini (ENV III) dà una misura reale.
+- **Minimum on / off time** (default 60 s): protezione dai cicli brevi (caldaie, compressori). Si applica anche al primo avvio; non trattiene il relè in caso di guasto. Con il PID un impulso più breve del minimo ON viene saltato e una pausa più breve del minimo OFF lascia il relè acceso, quindi l'uscita utilizzabile va da *minimo ON / ciclo* a *1 − minimo OFF / ciclo* (Settings → PID → *Usable output*). Il ciclo dovrebbe essere almeno tre volte *minimo ON + minimo OFF*: con 5 + 5 min in un ciclo di 10 min il PID può dare solo 0, 50 o 100 %, e la pagina mostra un avviso.
 - **Fail-safe**: senza temperatura valida (né dalla sorgente remota né dall'ENV III) il relè e l'uscita MQTT sono OFF, il LED è viola e l'entità *Sensor fault* è attiva. Il relè è OFF anche durante OTA, reset e, sulla Shelly, in protezione termica.
 
 ## Profili di regolazione
@@ -50,7 +51,7 @@ Valori di fabbrica:
 | Uscita | MQTT | Relay | Relay + MQTT |
 | Algoritmo, isteresi | isteresi 0,3 °C | isteresi 0,5 °C | isteresi 0,5 °C |
 | Minimi ON / OFF | 15 min / 15 min | 60 s / 60 s | 60 s / 60 s |
-| Ciclo PID | 30 min | 10 min | 10 min |
+| Ciclo PID | 60 min | 10 min | 10 min |
 | Auto-tune | 2 cicli, attese 8 h / 8 h | 3 cicli, attese 4 h / 4 h | 3 cicli, attese 4 h / 4 h |
 
 Kp 0,5 / Ki 0,0005 / Kd 0 e regola Tyreus-Luyben con banda 0,2 °C per tutti. **Dopo l'aggiornamento da una versione precedente** il profilo attivo è *Custom*, con le impostazioni già presenti e l'uscita relè + MQTT: il termostato funziona esattamente come prima, finché non si sceglie un altro profilo.

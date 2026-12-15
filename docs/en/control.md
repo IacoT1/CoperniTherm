@@ -29,7 +29,8 @@ Until the time is known the setpoint stays as set (*Clock not synchronized*). Du
   Options (Settings → PID → *Auto-tune*, entities *Autotune …* in Home Assistant):
   - *Measured cycles* (1–5, default 3): oscillation cycles averaged for the result; one more cycle runs first, to settle, and is discarded. More cycles give a more precise result but a longer test. If the oscillation stays irregular, the result is accepted anyway after 2 × cycles + 4 cycles.
   - *Max rise time* / *Max fall time* (1–24 h, default 4 h): maximum wait for the temperature to rise above setpoint + band (heating: relay ON) or fall below setpoint − band (relay OFF). If a limit is exceeded the test fails and the message says which one. There is no overall limit: the duration comes from the cycles and the real times of the system. Very slow systems (storage tanks, floor heating, well insulated houses) need longer limits; better to widen the band a little than to use a single cycle.
-- **Minimum on / off time** (default 60 s): protection from short cycles (boilers, compressors). It applies at the first start too; it does not hold the relay on a fault.
+  - If the temperature never goes past setpoint ± band by more than one step of the sensor (typical with readings in 0.1 °C steps), the result ends with *Amplitude = noise band*: the measured amplitude is the band itself, Ku comes out too low and the gains are on the safe side. A sensor with finer steps (ENV III) gives a real measure.
+- **Minimum on / off time** (default 60 s): protection from short cycles (boilers, compressors). It applies at the first start too; it does not hold the relay on a fault. With the PID a pulse shorter than the minimum ON time is skipped and a pause shorter than the minimum OFF time keeps the relay on, so the usable output goes from *minimum ON / cycle* to *1 − minimum OFF / cycle* (Settings → PID → *Usable output*). The cycle should be at least three times *minimum ON + minimum OFF*: with 5 + 5 min in a 10 min cycle the PID can only give 0, 50 or 100 %, and the page shows a warning.
 - **Fail-safe**: without a valid temperature (neither from the remote source nor from the ENV III) the relay and the MQTT output are OFF, the LED is purple and the *Sensor fault* entity is on. The relay is also OFF during OTA, reset and, on the Shelly, during the thermal protection.
 
 ## Control profiles
@@ -50,7 +51,7 @@ Factory values:
 | Output | MQTT | Relay | Relay + MQTT |
 | Algorithm, hysteresis | hysteresis 0.3 °C | hysteresis 0.5 °C | hysteresis 0.5 °C |
 | Minimum ON / OFF | 15 min / 15 min | 60 s / 60 s | 60 s / 60 s |
-| PID cycle | 30 min | 10 min | 10 min |
+| PID cycle | 60 min | 10 min | 10 min |
 | Auto-tune | 2 cycles, waits 8 h / 8 h | 3 cycles, waits 4 h / 4 h | 3 cycles, waits 4 h / 4 h |
 
 Kp 0.5 / Ki 0.0005 / Kd 0 and the Tyreus-Luyben rule with a 0.2 °C band for all. **After an update from an earlier version** the active profile is *Custom*, with the settings already present and the relay + MQTT output: the thermostat works exactly as before, until another profile is chosen.

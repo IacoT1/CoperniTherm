@@ -395,6 +395,32 @@ int main() {
       a.step(25 * AutoTune::HOUR_MS, 21.0f);
       CHECK(!a.running() && std::string(a.message).find("within 24 h") != std::string::npos, "fall limit clamped to 24 h");
     }
+    {
+      // a sensor with 0.1 degC steps: the readings bounce exactly at setpoint +/- band, so the
+      // amplitude equals the band; the result is flagged (Ku underestimated)
+      for (int over = 0; over < 2; over++) {
+        AutoTune a;
+        a.start(0, 20.0f, 1, 0.2f, RULE_TYREUS_LUYBEN, 4 * AutoTune::HOUR_MS, 4 * AutoTune::HOUR_MS, 2);
+        const float top = over ? 20.4f : 20.2f, bottom = over ? 19.6f : 19.8f;
+        float t = 19.7f;
+        uint32_t now = 0;
+        bool up = true;
+        for (int i = 0; i < 400 && a.running(); i++) {
+          a.step(now, t);
+          now += 60000;
+          if (up && t >= top - 0.001f) up = false;
+          else if (!up && t <= bottom + 0.001f) up = true;
+          t = std::round((t + (up ? 0.1f : -0.1f)) * 10.0f) / 10.0f;
+        }
+        const bool flagged = std::string(a.message).find("noise band") != std::string::npos;
+        printf("  amplitude %s: %s\n", over ? "0.4" : "= band", a.message);
+        CHECK(a.state == TUNE_DONE, "relay test with quantized readings completed (%s)", over ? "overshoot" : "at band");
+        if (over)
+          CHECK(!flagged && std::fabs(a.amplitude - 0.4f) < 0.01f, "amplitude past the band: no note");
+        else
+          CHECK(flagged && std::fabs(a.ku - 4 * 0.5f / (float) (M_PI * 0.2f)) < 0.01f, "amplitude = band: Ku = 4d/(pi*band), note shown");
+      }
+    }
   }
 
   printf("\n10) weekly schedule\n");
@@ -473,7 +499,18 @@ int main() {
     const ControlProfile hp = default_profile(PROFILE_HEAT_PUMP), bo = default_profile(PROFILE_BOILER),
                          cu = default_profile(PROFILE_CUSTOM);
     CHECK(hp.output == OUT_MQTT && bo.output == OUT_RELAY && cu.output == OUT_BOTH, "default outputs MQTT / relay / both");
-    CHECK(hp.min_on_s == 900 && hp.min_off_s == 900 && hp.cycle_min == 30 && hp.tune_cycles == 2, "heat pump: long cycles");
+    CHECK(hp.min_on_s == 900 && hp.min_off_s == 900 && hp.cycle_min == 60 && hp.tune_cycles == 2, "heat pump: long cycles");
+    // log line "Output ON / OFF": only the channels of the active route
+    CHECK(output_where(OUT_RELAY, true, false, 0) == std::string("relay") + " ON", "log: relay only");  // log text: English in both versions
+    CHECK(output_where(OUT_MQTT, false, true, 0) == "MQTT ON", "log: MQTT only");
+    CHECK(output_where(OUT_BOTH, true, true, 0) == "relay ON, MQTT ON", "log: relay + MQTT");
+    CHECK(output_where(OUT_OPENTHERM, false, false, 42.0f) == "OpenTherm, flow setpoint 42.0 C", "log: OpenTherm flow setpoint");
+    CHECK(output_where(OUT_OPENTHERM, false, false, 0) == "OpenTherm, heating off", "log: OpenTherm off, no relay mentioned");
+    for (int p = 0; p < PROFILE_COUNT; p++) {
+      const ControlProfile f = default_profile(p);
+      CHECK(f.min_on_s + f.min_off_s < f.cycle_min * 60.0f * 0.75f,
+            "factory profile %d: minimum times leave a usable PID range in the cycle", p);
+    }
     CHECK(format_profile(cu) == format_profile(ControlProfile()), "custom = historical defaults");
     CHECK(route_relay(OUT_RELAY) && !route_mqtt(OUT_RELAY) && !route_relay(OUT_MQTT) && route_mqtt(OUT_MQTT) &&
           route_relay(OUT_BOTH) && route_mqtt(OUT_BOTH), "output routing");

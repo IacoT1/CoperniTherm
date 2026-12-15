@@ -1,5 +1,5 @@
 /*
- * Smart Thermostat - custom web UI for the ESPHome web_server (v3 API).
+ * CoperniTherm - custom web UI for the ESPHome web_server (v3 API).
  * Self-contained: no external resources, works without internet access.
  * Talks to the device through the standard ESPHome REST API and the
  * Server-Sent-Events stream (/events).
@@ -504,6 +504,14 @@
     return o === 'MQTT' ? 'MQTT only' : (o === 'Relay' ? 'relay only' : (o === 'OpenTherm' ? 'OpenTherm' : (o ? 'relay + MQTT' : '')));
   }
   function isOt() { return str(K.output) === 'OpenTherm'; }
+  // PID with time-proportioning of the relay (not OpenTherm): usable output in % of the cycle,
+  // as in the firmware (cycle at least 10 s; pulse >= minimum on, pause >= minimum off)
+  function pwmUsed() { return str(K.algo) === 'PID' && !isOt(); }
+  function pwmRange() {
+    var c = Math.max(num(K.cycle) * 60, 10), a = num(K.minOn), b = num(K.minOff);
+    if (isNaN(c) || isNaN(a) || isNaN(b)) return null;
+    return { lo: Math.max(0, 100 * a / c), hi: Math.min(100, 100 * (c - b) / c) };
+  }
 
   // ------------------------------------------------------------------ dial
   var A0 = -135, A1 = 135, C = 150, R = 122;
@@ -1009,6 +1017,18 @@
       numberField(K.ki, 'Ki (integral)'),
       numberField(K.kd, 'Kd (derivative)'),
       numberField(K.cycle, 'PID cycle time', 'Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle). Not used with OpenTherm.'),
+      onlyIf(readout([K.cycle, K.minOn, K.minOff], 'Usable output', function () {
+        var r = pwmRange();
+        if (!r) return null;
+        if (r.lo > r.hi + 0.05) return 'only 0 or 100 %';
+        if (r.lo > r.hi - 0.05) return 'only 0, ' + r.lo.toFixed(0) + ' or 100 %';
+        return r.lo.toFixed(0) + '\u2013' + r.hi.toFixed(0) + ' %';
+      }, 'With the minimum on / off times of the Thermostat card: a pulse shorter than the minimum on time is skipped, ' +
+        'a pause shorter than the minimum off time keeps the output on. Below this range the output stays off, above it stays on for the whole cycle.'),
+        [K.algo, K.output, K.cycle, K.minOn, K.minOff], pwmUsed),
+      onlyIf(h('div', { class: 'note warn', html: svg('alert') + '<span>With these minimum times the PID can only switch the output on or off for the whole cycle. ' +
+        'Use a cycle time of at least three times <i>minimum on + minimum off</i>, or shorter minimum times.</span>' }),
+        [K.algo, K.output, K.cycle, K.minOn, K.minOff], function () { var r = pwmRange(); return pwmUsed() && !!r && r.lo > r.hi - 0.05; }),
       readout([K.pidOut], 'PID output', function () { var u = num(K.pidOut); return isNaN(u) ? 'inactive' : u.toFixed(1) + ' %'; })));
     c2.appendChild(h('div', { class: 'sub-title', text: 'Auto-tune (relay method)' }));
     c2.appendChild(h('div', { class: 'fields' },
@@ -1600,6 +1620,14 @@
 
   // ------------------------------------------------------------ connection
   var deviceTitle = '', deviceOta = null, es = null, lastMsg = 0;
+  // Header and browser tab: the project name in place of the generic one of the friendly name
+  // ("Thermostat Shelly1G3 df832c" -> "CoperniTherm Shelly1G3 df832c"); the real name stays in System.
+  function brandTitle(t) {
+    if (!t) return 'CoperniTherm';
+    if (/copernitherm/i.test(t)) return t;
+    var rest = t.replace(/^(?:Smart Thermostat|Termostato Smart|Thermostat|Termostato)(?=\s|$)\s*/, '');
+    return 'CoperniTherm' + (rest ? ' ' + rest : '');
+  }
   function setConn(ok) { if (ok !== sseOk) { sseOk = ok; markDirty('_conn'); } }
   function connect() {
     if (es) { try { es.close(); } catch (e) { /* ignore */ } }
@@ -1611,7 +1639,7 @@
       if (ev.data) {
         try {
           var d = JSON.parse(ev.data);
-          if (d.title && d.title !== deviceTitle) { deviceTitle = d.title; document.title = d.title; markDirty('_title'); }
+          if (d.title && d.title !== deviceTitle) { deviceTitle = d.title; document.title = brandTitle(d.title); markDirty('_title'); }
           if ('ota' in d && d.ota !== deviceOta) { deviceOta = d.ota; markDirty('_ota'); }
         } catch (e) { /* empty ping */ }
       }
@@ -1631,9 +1659,9 @@
     }
     document.documentElement.lang = 'en';
     var app = h('div', { class: 'app' });
-    var nameEl = h('div', { class: 'brand-name', text: 'Thermostat' });
+    var nameEl = h('div', { class: 'brand-name', text: 'CoperniTherm' });
     var connDot = h('span', { class: 'dot' }), connTxt = h('span', { text: 'connecting\u2026' });
-    watch(['_title'], function () { nameEl.textContent = deviceTitle || 'Thermostat'; });
+    watch(['_title'], function () { nameEl.textContent = brandTitle(deviceTitle); });
     watch(['_conn', K.ip], function () {
       connDot.className = 'dot ' + (sseOk ? 'on' : 'off');
       connTxt.textContent = sseOk ? ('online' + (str(K.ip) ? ' \u00b7 ' + str(K.ip) : '')) : 'offline';
@@ -1647,7 +1675,7 @@
       h('nav', { class: 'tabs' }, tabHome, tabSched, tabSet)));
     var home = buildHome(), sched = buildSchedule(), settings = buildSettings();
     app.appendChild(home); app.appendChild(sched); app.appendChild(settings);
-    app.appendChild(h('div', { class: 'footer', text: 'Smart Thermostat \u00b7 ESPHome' }));
+    app.appendChild(h('div', { class: 'footer', text: 'CoperniTherm' }));
     toastBox = h('div', { class: 'toasts' });
     document.body.appendChild(header);
     document.body.appendChild(app);

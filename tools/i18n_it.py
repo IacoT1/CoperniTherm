@@ -261,6 +261,8 @@ CPP = {
     "Running: cycle %d of %d measured": "In corso: ciclo %d di %d misurato",
     "Running: cycle %d (waiting for stable oscillation)": "In corso: ciclo %d (attesa di oscillazione stabile)",
     "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)": "Completato: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs)",
+    "Done: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs). Amplitude = noise band: Ku underestimated, gains on the safe side":
+        "Completato: Kp=%.4f Ki=%.6f Kd=%.2f (Ku=%.3f Pu=%.0fs). Ampiezza = banda di rumore: Ku sottostimato, guadagni prudenti",
     "oscillation too small / too fast": "oscillazione troppo piccola / troppo rapida",
     "thermostat is off": "termostato spento",
     "no valid temperature": "nessuna temperatura valida",
@@ -564,6 +566,18 @@ UI = {
     "Ki (integral)": "Ki (integrale)",
     "Kd (derivative)": "Kd (derivativo)",
     "PID cycle time": "Tempo di ciclo PID",
+    "Usable output": "Uscita utilizzabile",
+    "only 0 or 100 %": "solo 0 o 100 %",
+    "only 0, ": "solo 0, ",
+    " or 100 %": " o 100 %",
+    "With the minimum on / off times of the Thermostat card: a pulse shorter than the minimum on time is skipped, ":
+        "Con i tempi minimi ON / OFF della scheda Termostato: un impulso più breve del tempo minimo ON viene saltato, ",
+    "a pause shorter than the minimum off time keeps the output on. Below this range the output stays off, above it stays on for the whole cycle.":
+        "una pausa più breve del tempo minimo OFF lascia l'uscita accesa. Sotto questo intervallo l'uscita resta spenta, sopra resta accesa per tutto il ciclo.",
+    "<span>With these minimum times the PID can only switch the output on or off for the whole cycle. ":
+        "<span>Con questi tempi minimi il PID può solo accendere o spegnere l'uscita per tutto il ciclo. ",
+    "Use a cycle time of at least three times <i>minimum on + minimum off</i>, or shorter minimum times.</span>":
+        "Usa un tempo di ciclo di almeno tre volte <i>tempo minimo ON + tempo minimo OFF</i>, oppure tempi minimi più brevi.</span>",
     "Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle). Not used with OpenTherm.":
         "Periodo della modulazione a tempo (ad esempio 50 % = ON per metà del ciclo). Non usato con OpenTherm.",
     "PID output": "Uscita PID",
@@ -875,7 +889,6 @@ UI = {
     "Resume": "Riprendi",
     "connecting\\u2026": "connessione\\u2026",
     "Settings": "Impostazioni",
-    "Smart Thermostat \\u00b7 ESPHome": "Termostato Smart \\u00b7 ESPHome",
     "Thermostat": "Termostato",
     # OpenTherm guard: notice, link counters, boiler compatibility (labels as in OTGateway)
     "OpenTherm notice": "Avviso OpenTherm",
@@ -975,6 +988,8 @@ MOCK = {
     "Receiving on port 8080 (GW3000A_V1.2.5)": "Ricezione sulla porta 8080 (GW3000A_V1.2.5)",
     "Sun 22 Nov 2026 12:30": "Dom 22 nov 2026 12:30",
     "Smart Thermostat a1b2c3": "Termostato Smart a1b2c3",
+    "only 0, 50 or 100 %": "solo 0, 50 o 100 %",
+    "can only switch the output on or off": "può solo accendere o spegnere l'uscita",
     "shorter than 120 seconds": "minore di 120 secondi",
     "shorter than 300 seconds": "minore di 300 secondi",
     "heating active \\u00b7 relay + MQTT": "riscaldamento \\u00b7 rel\u00e8 + MQTT",
@@ -1017,6 +1032,7 @@ CPP_TEST = {
     "did not rise above setpoint + band within 2 h": "non \u00e8 salita sopra setpoint + banda entro 2 h",
     "did not fall below setpoint - band within 3 h (relay OFF)": "non \u00e8 scesa sotto setpoint - banda entro 3 h (rel\u00e8 OFF)",
     "within 24 h": "entro 24 h",
+    "noise band": "banda di rumore",
     "Clock not synchronized": "Orologio non sincronizzato",
     "Program 17.0": "Programma 17.0",
     "Program 40.0": "Programma 40.0",
