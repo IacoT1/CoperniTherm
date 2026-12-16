@@ -501,7 +501,9 @@ int main() {
     CHECK(hp.output == OUT_MQTT && bo.output == OUT_RELAY && cu.output == OUT_BOTH, "default outputs MQTT / relay / both");
     CHECK(hp.min_on_s == 900 && hp.min_off_s == 900 && hp.cycle_min == 60 && hp.tune_cycles == 2, "heat pump: long cycles");
     // log line "Output ON / OFF": only the channels of the active route
-    CHECK(output_where(OUT_RELAY, true, false, 0) == std::string("relay") + " ON", "log: relay only");  // log text: English in both versions
+    CHECK(output_where(OUT_RELAY, true, false, 0) == std::string("relay") + " ON", "log: relay only");
+    CHECK(control_text(ALGO_PID, 0.545f) == "PID 54.5 %" && control_text(ALGO_PID, NAN) == "PID" &&
+          control_text(ALGO_HYSTERESIS, 0.5f) == std::string("hyster") + "esis", "log: algorithm and PID output");  // log text: English in both versions
     CHECK(output_where(OUT_MQTT, false, true, 0) == "MQTT ON", "log: MQTT only");
     CHECK(output_where(OUT_BOTH, true, true, 0) == "relay ON, MQTT ON", "log: relay + MQTT");
     CHECK(output_where(OUT_OPENTHERM, false, false, 42.0f) == "OpenTherm, flow setpoint 42.0 C", "log: OpenTherm flow setpoint");

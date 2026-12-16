@@ -72,7 +72,7 @@ esphome:
   comment: "Thermostat Shelly 1 Gen4 - MQTT / Ecowitt / ENV III sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-shelly1g4"
-    version: "1.13.4"
+    version: "1.13.5"
   on_boot:
     - priority: 600
       then:
@@ -2660,7 +2660,7 @@ interval:
           if (ctl.relay_changed() || out_changed) {
             ESP_LOGI("tstat", "Output %s: %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.relay() ? "ON" : "OFF",
                      tstat::output_where(route, phys, mq_on, tset).c_str(), r.temperature, s.setpoint,
-                     s.algo == tstat::ALGO_PID ? "PID" : "hysteresis", tstat::profile_key(s.profile));
+                     tstat::control_text(s.algo, ctl.pid_output()).c_str(), tstat::profile_key(s.profile));
             auto &m = tstat::mqtt();
             m.publish_changed("relay", tstat::JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);
             m.publish("event", tstat::JsonOut()

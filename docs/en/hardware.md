@@ -79,7 +79,7 @@ Differences from the Gen3:
 
 ## Logs and flash wear
 
-Logs are never written to the flash: they go only to the USB port, to the web UI (*Settings → Logs*, kept in the browser) and to the Home Assistant/ESPHome logs while someone opens them. The flash (NVS partition) holds only the settings and the WiFi credentials, and to make it last:
+Logs are never written to the flash: they go only to the USB port, to the web UI (*Settings → Logs*, kept in the browser, each line with the time it arrived) and to the Home Assistant/ESPHome logs while someone opens them. The flash (NVS partition) holds only the settings and the WiFi credentials, and to make it last:
 
 - a setting is written only when its value changes, never on a mere repeat;
 - the changes are gathered and written at most once every **10 minutes** (`preferences: flash_write_interval: 10min`; ESPHome's default is 1 minute): a value changed several times in that time, for example the setpoint moved with the dial, is written once;

@@ -1385,6 +1385,15 @@ inline bool route_opentherm(int o) { return o == OUT_OPENTHERM; }
 inline const char *output_key(int o) {
   return o == OUT_RELAY ? "relay" : (o == OUT_MQTT ? "mqtt" : (o == OUT_OPENTHERM ? "opentherm" : "both"));
 }
+// Control algorithm for the "Output ON / OFF" log line; with the PID also its
+// output (what the time-proportioning was asked for), when known.
+inline std::string control_text(int algo, float pid_output) {
+  if (algo != ALGO_PID) return "hysteresis";
+  if (std::isnan(pid_output)) return "PID";
+  char b[24];
+  std::snprintf(b, sizeof(b), "PID %.1f %%", 100.0f * pid_output);
+  return b;
+}
 // Where the controller output went, for the "Output ON / OFF" log line: only the
 // channels of the active route; with OpenTherm the flow setpoint sent to the boiler
 // (the relay and the MQTT "relay" topic are not used there).

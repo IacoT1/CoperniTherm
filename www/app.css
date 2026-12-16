@@ -288,6 +288,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 }
 .logbox .E { color: #f87171; } .logbox .W { color: #fbbf24; } .logbox .I { color: #4ade80; }
 .logbox .D { color: #67e8f9; } .logbox .V, .logbox .VV, .logbox .C { color: #9aa3b8; }
+.logbox .ts { color: #7c86a2; }
 
 .progress { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 12px; }
 .progress > div { height: 100%; width: 0; background: var(--cool); transition: width 0.2s; }

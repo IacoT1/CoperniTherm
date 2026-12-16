@@ -1608,12 +1608,17 @@
 
   // ------------------------------------------------------------------ logs
   var logBox = null, logPaused = false;
+  // hh:mm:ss of the browser clock when the line arrives (the ESPHome log has no time stamps)
+  function clockTime(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
   function addLog(line) {
     if (!logBox || logPaused) return;
     var clean = String(line).replace(/\u001b\[[0-9;]*m/g, '');
     var m = clean.match(/\[([A-Z]{1,2})\]/);
     var stick = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 20;
-    logBox.appendChild(h('div', { class: m ? m[1] : '', text: clean }));
+    logBox.appendChild(h('div', { class: m ? m[1] : '' }, h('span', { class: 'ts', text: clockTime(new Date()) + '  ' }), h('span', { text: clean })));
     while (logBox.childNodes.length > 400) logBox.removeChild(logBox.firstChild);
     if (stick) logBox.scrollTop = logBox.scrollHeight;
   }

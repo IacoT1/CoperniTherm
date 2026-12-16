@@ -79,7 +79,7 @@ Differenze rispetto alla Gen3:
 
 ## Log e usura della flash
 
-I log non vengono mai scritti nella flash: vanno solo alla porta USB, alla WebUI (*Settings → Logs*, conservati nel browser) e ai log di Home Assistant/ESPHome quando qualcuno li apre. Nella flash (partizione NVS) finiscono soltanto le impostazioni e le credenziali WiFi, e per farla durare:
+I log non vengono mai scritti nella flash: vanno solo alla porta USB, alla WebUI (*Settings → Logs*, conservati nel browser, ogni riga con l'ora di arrivo) e ai log di Home Assistant/ESPHome quando qualcuno li apre. Nella flash (partizione NVS) finiscono soltanto le impostazioni e le credenziali WiFi, e per farla durare:
 
 - un'impostazione viene scritta solo quando il suo valore cambia, mai per una semplice ripetizione;
 - le modifiche vengono raccolte e scritte al massimo una volta ogni **10 minuti** (`preferences: flash_write_interval: 10min`; il valore predefinito di ESPHome è 1 minuto): un valore cambiato più volte in quel tempo, per esempio il setpoint spostato con la ghiera, viene scritto una volta sola;
