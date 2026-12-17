@@ -77,6 +77,16 @@ try:
         time.sleep(1.0)
         page.locator(".card:has(h2:text-is('OpenTherm boiler'))").screenshot(path=f"{OUT}/opentherm.png")
         page.locator(".card:has(h2:text-is('MQTT server'))").screenshot(path=f"{OUT}/mqtt_server.png")
+        # zones, as seen on the thermostat of the boiler
+        for k, v in (("switch/zone_control", True), ("switch/own_room_is_a_zone", False),
+                     ("text_sensor/zone_control_status", "Zones asking for heat: 2 of 4"),
+                     ("text_sensor/zones", "Living room|on|42|20.4|21.0|12;Kitchen|on|18|19.8|20.0|25;"
+                      "Bedroom|off|0|18.6|18.5|4;Bathroom|off|0|22.1|22.0|19")):
+            server_set(k, v)
+        page.set_viewport_size({"width": 1180, "height": 1100})  # taller than the card: no page header over it
+        time.sleep(1.0)
+        page.locator(".card:has(h2:text-is('Zones'))").screenshot(path=f"{OUT}/zones.png")
+        server_set("switch/zone_control", False)
         page.locator(".field:has(.fl:text-is('Output')) select").select_option("Relay + MQTT")
         ctx.close()
 
@@ -94,7 +104,7 @@ finally:
     mock.terminate()
     mock.wait()
 
-for name, width in (("home.png", 1180), ("schedule.png", 1180), ("opentherm.png", 560), ("mqtt_server.png", 1000),
+for name, width in (("home.png", 1180), ("schedule.png", 1180), ("opentherm.png", 560), ("mqtt_server.png", 1000), ("zones.png", 1000),
                     ("phone.png", 390)):
     shrink(f"{OUT}/{name}", width)
     print(f"{name}: {os.path.getsize(f'{OUT}/{name}') // 1024} KB")

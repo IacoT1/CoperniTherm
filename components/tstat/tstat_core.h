@@ -98,6 +98,7 @@ enum Status : uint8_t {
   ST_FAULT,
   ST_AUTOTUNE,
   ST_OVERHEAT,
+  ST_VALVES,  // zone control: a zone asks for heat, its valve is still opening
 };
 
 inline const char *status_text(Status s) {
@@ -111,6 +112,7 @@ inline const char *status_text(Status s) {
     case ST_FAULT: return "Sensor fault";
     case ST_AUTOTUNE: return "Autotuning";
     case ST_OVERHEAT: return "Overheat protection";
+    case ST_VALVES: return "Waiting for the zone valves";
   }
   return "Unknown";
 }
@@ -125,6 +127,7 @@ inline const char *status_key(Status s) {
     case ST_FAULT: return "fault";
     case ST_AUTOTUNE: return "autotune";
     case ST_OVERHEAT: return "overheat";
+    case ST_VALVES: return "valves";
   }
   return "unknown";
 }
@@ -154,10 +157,12 @@ inline const char *source_pref_key(int p) {
     default: return "sht3x";
   }
 }
-// key names of the "Ecowitt sensor" select options (0 = gateway, 1..8 = CH1..CH8, 9 = outdoor)
+// key names of the "Ecowitt sensor" select options (0 = gateway, 1..8 = CH1..CH8, 9 = outdoor,
+// 10..17 = temperature-only sensors WN34, CH1..CH8)
 inline const char *ecowitt_sensor_key(int i) {
-  static const char *const k[] = {"gateway", "ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8", "outdoor"};
-  return (i >= 0 && i <= 9) ? k[i] : "gateway";
+  static const char *const k[] = {"gateway", "ch1",    "ch2",    "ch3",    "ch4",    "ch5",    "ch6",    "ch7",    "ch8",
+                                  "outdoor", "tf_ch1", "tf_ch2", "tf_ch3", "tf_ch4", "tf_ch5", "tf_ch6", "tf_ch7", "tf_ch8"};
+  return (i >= 0 && i <= 17) ? k[i] : "gateway";
 }
 
 template<typename T> inline T clampv(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -572,6 +577,13 @@ struct Settings {
   // setpoint of a modulating boiler, see flow_setpoint()) instead of being
   // turned into ON / OFF pulses; relay() is then the heating enable.
   bool analog = false;
+  // Zone control (tstat_zones.h): this thermostat drives the boiler for the
+  // rooms, so the output follows the zones besides (or instead of) its own room.
+  bool zones = false;
+  bool own_room = true;       // the own room counts too; false = no sensor needed here
+  bool zone_demand = false;   // at least one zone asks for heat and its valve is open
+  bool zone_pending = false;  // a zone asks for heat, its valve is still opening
+  float zone_output = 0;      // highest output of the calling zones, 0..1 (OpenTherm flow setpoint)
 };
 
 class Controller {
@@ -594,6 +606,10 @@ class Controller {
                              uint32_t rise_ms = 4 * AutoTune::HOUR_MS, uint32_t fall_ms = 4 * AutoTune::HOUR_MS,
                              int cycles = 3) {
     if (tune.running()) return "already running";
+    if (s.zones) {  // the zones would keep the boiler on: the measured cycles would mean nothing
+      tune.reject("not available with zone control");
+      return "not available with zone control";
+    }
     if (!s.enabled) {
       tune.reject("thermostat is off");
       return "thermostat is off";
@@ -616,11 +632,12 @@ class Controller {
     if (!begun_) begin(now);
     Settings s = in;
     if (s.analog) s.algo = ALGO_PID;  // OpenTherm always modulates
+    const bool own = !s.zones || s.own_room;  // the room of this thermostat counts
     const bool valid = plausible_temperature(temp);
     if (valid) had_valid_ = true;
     // grace period only until the very first valid reading after boot
-    starting_ = !valid && !had_valid_ && elapsed_ms(now, boot_ms_) < STARTUP_GRACE_MS;
-    fault_ = !valid && !starting_;
+    starting_ = own && !valid && !had_valid_ && elapsed_ms(now, boot_ms_) < STARTUP_GRACE_MS;
+    fault_ = own && !valid && !starting_;
     const float sign = (s.dir == DIR_HEAT) ? 1.0f : -1.0f;
 
     // ---- configuration changes -> bumpless reset of the algorithms
@@ -638,6 +655,7 @@ class Controller {
     if (tune.running() && std::fabs(s.setpoint - tune.setpoint()) > 0.001f) tune.abort("setpoint changed");
     if (tune.running() && fault_) tune.abort("sensor fault");
     if (tune.running() && s.inhibit) tune.abort("overheat protection");
+    if (tune.running() && s.zones) tune.abort("zone control switched on");
     last_ = s;
     init_ = true;
 
@@ -648,9 +666,13 @@ class Controller {
     bool want = false;
     // OpenTherm drives a boiler: in Cooling mode it never asks for heat
     const bool ot_cool = s.analog && s.dir != DIR_HEAT;
-    const bool force_off = !s.enabled || !valid || s.inhibit || ot_cool;
-    pid_active_ = (s.algo == ALGO_PID) && !tune.running();
-    if (!force_off) {
+    const bool block = !s.enabled || s.inhibit || ot_cool;
+    const bool own_ok = own && valid && !block;
+    const bool zone = s.zones && s.zone_demand && !block;
+    // no temperature of the own room: OFF at once, unless a zone asks for heat
+    const bool force_off = block || (own && !valid && !zone);
+    pid_active_ = own && (s.algo == ALGO_PID) && !tune.running();
+    if (own_ok) {
       if (tune.running()) {
         want = tune.step(now, temp);
       } else if (s.algo == ALGO_HYSTERESIS) {
@@ -672,13 +694,20 @@ class Controller {
         want = s.analog ? analog_demand_(u_) : pwm_(now, u_, s);
       }
     } else {
-      if (!s.enabled) {
+      if (!s.enabled || !own) {
         pid.reset();
         pid_first_ = true;
       }
       u_ = 0;
       hyst_ = false;
       analog_on_ = false;
+    }
+    // ---- heat asked to the boiler: the most demanding between own room and zones
+    zones_ = s.zones;
+    heat_ = own_ok ? (pid_active_ ? clampv(u_, 0.0f, 1.0f) : (want ? 1.0f : 0.0f)) : 0.0f;
+    if (zone) {
+      want = true;
+      heat_ = std::max(heat_, clampv(s.zone_output, 0.0f, 1.0f));
     }
     demand_ = want;
 
@@ -698,9 +727,9 @@ class Controller {
     // ---- status
     if (s.inhibit)
       status_ = ST_OVERHEAT;
-    else if (starting_)
+    else if (starting_ && !relay_)  // relay_ can be on here only for the zones
       status_ = ST_STARTING;
-    else if (fault_)
+    else if (fault_ && !relay_)
       status_ = ST_FAULT;
     else if (!s.enabled)
       status_ = ST_OFF;
@@ -710,6 +739,8 @@ class Controller {
       status_ = (s.dir == DIR_HEAT) ? ST_HEATING : ST_COOLING;
     else if (want && blocked_)
       status_ = ST_WAITING;
+    else if (s.zones && s.zone_pending)
+      status_ = ST_VALVES;
     else
       status_ = ST_IDLE;
   }
@@ -722,15 +753,17 @@ class Controller {
   bool pid_active() const { return pid_active_; }
   float pid_output() const { return pid_active_ ? u_ : NAN; }
   Status status() const { return status_; }
+  float heat_output() const { return heat_; }  // 0..1, also with the hysteresis (0 or 1)
   // OpenTherm flow (supply water) setpoint in degC: 0 = heating off (the boiler
   // enables central heating only with a setpoint above 0). PID output 0..1 ->
   // tmin..tmax; during the auto-tune (ON / OFF steps) and with the heating
-  // enabled by the minimum ON time, the extremes of the range.
+  // enabled by the minimum ON time, the extremes of the range.  With zone
+  // control the flow follows the most demanding zone.
   float flow_setpoint(float tmin, float tmax) const {
     if (!relay_) return 0.0f;
     if (tmax < tmin) std::swap(tmin, tmax);
-    if (!pid_active_) return tmax;
-    const float t = tmin + clampv(u_, 0.0f, 1.0f) * (tmax - tmin);
+    if (!pid_active_ && !zones_) return tmax;
+    const float t = tmin + heat_ * (tmax - tmin);
     return std::round(t * 10.0f) / 10.0f;
   }
 
@@ -763,7 +796,8 @@ class Controller {
   bool pid_first_ = true;
   bool relay_ = false, changed_ = false, blocked_ = false, demand_ = false, hyst_ = false, analog_on_ = false;
   bool fault_ = false, starting_ = true, pid_active_ = false, had_valid_ = false;
-  float u_ = 0;
+  bool zones_ = false;
+  float u_ = 0, heat_ = 0;  // own PID output; heat asked to the boiler (own room and zones)
   Status status_ = ST_STARTING;
 };
 

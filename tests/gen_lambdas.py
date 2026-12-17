@@ -139,6 +139,8 @@ lines = [
     "#include \"tstat_http.h\"",
     "#include \"tstat_clock.h\"",
     "#include \"tstat_broker.h\"",
+    "#include \"tstat_zones.h\"",
+    "#include \"tstat_login.h\"",
     "",
 ]
 if "otsim" in cfg:

@@ -34,7 +34,7 @@ The connections are **crossed**: adapter OUT to the input of the thermostat, IN 
 4. The *Minimum on / off time* of the profile applies here too, to the heating enable; the *PID cycle time* is not used.
 5. **Auto-tune**: the relay test switches the boiler on at the maximum flow temperature and off, then computes Kp / Ki / Kd. The parameters depend on the minimum–maximum range: if it is changed a lot, repeat the auto-tune.
 6. **Domestic hot water**: stays managed by the boiler with its own settings (the thermostat always leaves it enabled).
-7. The relay stays open and the `<prefix>/relay` topic stays `OFF`; *Output active* and `demand` show the heating request.
+7. The relay stays open and the `<base>/relay` topic stays `OFF`; *Output active* and `demand` show the heating request.
 
 Without an adapter, or with another output, the component keeps polling the line without an answer: no effect on the rest of the thermostat, and the log of the component is limited to errors (`logs: opentherm: ERROR`). A reading the boiler does not support (answer *Unknown-DataId* or *Data-Invalid*, or a flow temperature of 0 °C) is not published, so its field stays empty instead of showing a meaningless value; a reading the boiler never answers at all is left out after a few attempts, so that it cannot stop the other messages (see [Boiler compatibility](boilers.md#boiler-compatibility)). If the boiler stops answering for 30 s, flow, return, modulation, flame and fault become unknown (empty in the web UI, `unknown` in Home Assistant, `null` on MQTT) until it answers again, so old values are never shown as current.
 
@@ -56,7 +56,7 @@ Without an adapter, or with another output, the component keeps polling the line
 
 The Home page shows the flow temperature in the *Output* tile (`OpenTherm · flow 44.5 °C · flame on`) and a warning if the boiler does not answer or reports a fault; with a boiler fault the LED of the Shelly blinks fast.
 
-MQTT: `<prefix>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; the same go on `<prefix>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`, and the compatibility options below (`{"ot_immergas_fix":true}`, …).
+MQTT: `<base>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; the same go on `<base>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`, and the compatibility options below (`{"ot_immergas_fix":true}`, …).
 
 ## OpenTherm boiler simulator (bench test)
 

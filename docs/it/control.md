@@ -40,7 +40,7 @@ Lo stesso termostato può comandare sorgenti molto diverse, ad esempio una pompa
 - algoritmo, isteresi, minimi ON/OFF;
 - Kp, Ki, Kd e ciclo PID;
 - opzioni dell'auto-tune (regola, banda, cicli, attese massime);
-- **uscita** (*Output*): **Relay** (solo il contatto del relè), **MQTT** (solo il topic `<prefix>/relay`, il relè resta aperto), **Relay + MQTT** oppure **OpenTherm** (temperatura di mandata a una caldaia modulante, il relè resta aperto; vedi [OpenTherm](opentherm.md#opentherm-caldaie-modulanti)).
+- **uscita** (*Output*): **Relay** (solo il contatto del relè), **MQTT** (solo il topic `<base>/relay`, il relè resta aperto), **Relay + MQTT** oppure **OpenTherm** (temperatura di mandata a una caldaia modulante, il relè resta aperto; vedi [OpenTherm](opentherm.md#opentherm-caldaie-modulanti)).
 
 I campi della WebUI e le entità di Home Assistant mostrano sempre il profilo attivo. Scegliendo un profilo se ne caricano i valori; ogni modifica, compreso il risultato dell'auto-tune, viene salvata nel profilo attivo. Il cambio di profilo azzera il PID e interrompe un auto-tune in corso. Setpoint, programma settimanale, sorgente di temperatura e tutto il resto sono comuni ai tre profili. Per preparare un profilo senza comandare l'impianto, sceglierlo con il termostato spento.
 
@@ -56,9 +56,11 @@ Valori di fabbrica:
 
 Kp 0,5 / Ki 0,0005 / Kd 0 e regola Tyreus-Luyben con banda 0,2 °C per tutti. **Dopo l'aggiornamento da una versione precedente** il profilo attivo è *Custom*, con le impostazioni già presenti e l'uscita relè + MQTT: il termostato funziona esattamente come prima, finché non si sceglie un altro profilo.
 
-Con l'uscita *Relay* il topic `<prefix>/relay` resta `OFF`: il campo `relay` (topic, `state` ed evento) indica sempre l'uscita MQTT, cioè il comando per Node-RED. In `<prefix>/state` ci sono anche `relay_output` (contatto del relè), `demand` (richiesta del regolatore, qualunque sia l'uscita), `profile` e `output`; `<prefix>/profile` li pubblica a ogni cambio. In Home Assistant *Relay* è il contatto, *Output active* la richiesta del regolatore.
+Con l'uscita *Relay* il topic `<base>/relay` resta `OFF`: il campo `relay` (topic, `state` ed evento) indica sempre l'uscita MQTT, cioè il comando per Node-RED. In `<base>/state` ci sono anche `relay_output` (contatto del relè), `demand` (richiesta del regolatore, qualunque sia l'uscita), `profile` e `output`; `<base>/profile` li pubblica a ogni cambio. In Home Assistant *Relay* è il contatto, *Output active* la richiesta del regolatore.
 
-Da Node-RED basta `{"profile":"boiler"}` su `<prefix>/set`. In un messaggio con più chiavi `profile` e `setpoint_max` vengono applicati per primi: gli altri valori dello stesso messaggio finiscono quindi nel profilo indicato, ad esempio `{"profile":"heat_pump","hysteresis":0.4}`.
+Da Node-RED basta `{"profile":"boiler"}` su `<base>/set`. In un messaggio con più chiavi `profile` e `setpoint_max` vengono applicati per primi: gli altri valori dello stesso messaggio finiscono quindi nel profilo indicato, ad esempio `{"profile":"heat_pump","hysteresis":0.4}`.
+
+Con più stanze e una sola caldaia, l'uscita del termostato della caldaia può seguire le richieste degli altri: vedi [Controllo a zone](zones.md).
 
 ## Relè invertito
 

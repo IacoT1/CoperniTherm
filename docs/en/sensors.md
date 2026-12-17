@@ -28,7 +28,7 @@ stationtype=GW3000A_V1.2.5&…&tempinf=74.66&humidityin=52&baromrelin=30.059&bar
 
 Setup in the thermostat (*Settings → Temperature source*):
 1. *Temperature source* = **Ecowitt**;
-2. *Ecowitt temperature sensor*: **Gateway** (`tempinf`/`humidityin`, internal sensor of the gateway), **External CH1…CH8** (`temp1f`…`temp8f` / `humidity1`…`humidity8`, WN31/WH31 sensors), **Outdoor array** (`tempf`/`humidity`, outdoor station);
+2. *Ecowitt temperature sensor*: **Gateway** (`tempinf`/`humidityin`, internal sensor of the gateway), **External CH1…CH8** (`temp1f`…`temp8f` / `humidity1`…`humidity8`, WN31/WH31 sensors), **Outdoor array** (`tempf`/`humidity`, outdoor station), **WN34 CH1…CH8** (`tf_ch1`…`tf_ch8`, temperature-only probes, for example on the flow pipe or in a storage tank; no humidity);
 3. *Ecowitt pressure*: **Relative** (`baromrelin`) or **Absolute** (`baromabsin`);
 4. how the data arrives, either:
    - **HTTP, no broker** (recommended if you do not already have MQTT): *HTTP receiver* on (default) and *HTTP port* (default 8080; port 80 belongs to the web UI). In the web UI of the gateway, *Weather Services → Customized* (in the WS View app: *DIY Upload Servers → Customized*): **Enable**, *Protocol Type Same As* **Ecowitt**, *Server IP / Hostname* = IP of the thermostat, any *Path* (e.g. `/data/report/`), *Port* = the port of the thermostat, *Upload Interval* shorter than the *Remote sensor timeout* (e.g. 60 s with the default timeout of 120 s). The web UI of the thermostat shows these values ready to copy, and the state of the receiver (entity *Ecowitt HTTP status*). Opening `http://<thermostat IP>:8080/` in a browser shows a small JSON page with the number of messages received;

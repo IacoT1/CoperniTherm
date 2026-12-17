@@ -3,7 +3,8 @@
 #    receiver, MQTT server on real sockets, OpenTherm boiler simulator, YAML
 #    lambdas type-checked against ESPHome interfaces
 #  - web UI in headless Chromium against a mock of the ESPHome web server
-#  - a real ESPHome build of every firmware
+#  - a real ESPHome build of every firmware, with the last ESPHome release on
+#    ESP-IDF 5 and with the current one (ESP-IDF 6)
 name: tests
 
 on:
@@ -36,11 +37,12 @@ jobs:
       - run: sh tests/run_ui_tests.sh
 
   esphome:
-    name: ESPHome build (${{ matrix.config }})
+    name: ESPHome ${{ matrix.esphome }} (${{ matrix.config }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        esphome: ["2026.11.2", "2026.12.1"]
         config:
           - smart-thermostat.yaml
           - thermostat-m5.yaml
@@ -53,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install esphome==2026.11.2
+      - run: pip install esphome==${{ matrix.esphome }}
       - name: Random keys for this build only
         run: |
           python - <<'PY'
@@ -68,5 +70,5 @@ jobs:
             ~/.platformio
             ~/.cache/pip
             .esphome
-          key: esphome-2026.11.2-${{ matrix.config }}
+          key: esphome-${{ matrix.esphome }}-${{ matrix.config }}
       - run: esphome compile ${{ matrix.config }}

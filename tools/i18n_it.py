@@ -45,6 +45,17 @@ NAMES = {
     "Boiler flow temperature": "Temperatura mandata caldaia",
     "Boiler return temperature": "Temperatura ritorno caldaia",
     "Boiler modulation": "Modulazione caldaia",
+    # zones and login of the web UI
+    "Heat request to boiler": "Richiesta calore alla caldaia",
+    "Zone name": "Nome zona",
+    "Zone control": "Controllo a zone",
+    "Own room is a zone": "Stanza propria come zona",
+    "Valve opening time": "Tempo apertura valvole",
+    "Zone control status": "Stato controllo a zone",
+    "Zones": "Zone",
+    "Web username": "Utente WebUI",
+    "Web password": "Password WebUI",
+    "Web login": "Login WebUI",
     # binary sensors
     "Relay": "Relè",
     "Output active": "Uscita attiva",
@@ -152,6 +163,7 @@ NAMES = {
     "Relay inverted": "Rele invertito",
     "MQTT client ID": "Client ID MQTT",
     "MQTT topic prefix": "Prefisso topic MQTT",
+    "MQTT topic name": "Nome topic MQTT",
     "MQTT sensor topic": "Topic sensore MQTT",
     "Ecowitt topic": "Topic Ecowitt",
     "NTP server": "Server NTP",
@@ -204,6 +216,14 @@ OPTIONS = {
     "External CH6 (temp6f)": "Esterno CH6 (temp6f)",
     "External CH7 (temp7f)": "Esterno CH7 (temp7f)",
     "External CH8 (temp8f)": "Esterno CH8 (temp8f)",
+    "WN34 CH1 (tf_ch1)": "WN34 CH1 (tf_ch1)",
+    "WN34 CH2 (tf_ch2)": "WN34 CH2 (tf_ch2)",
+    "WN34 CH3 (tf_ch3)": "WN34 CH3 (tf_ch3)",
+    "WN34 CH4 (tf_ch4)": "WN34 CH4 (tf_ch4)",
+    "WN34 CH5 (tf_ch5)": "WN34 CH5 (tf_ch5)",
+    "WN34 CH6 (tf_ch6)": "WN34 CH6 (tf_ch6)",
+    "WN34 CH7 (tf_ch7)": "WN34 CH7 (tf_ch7)",
+    "WN34 CH8 (tf_ch8)": "WN34 CH8 (tf_ch8)",
     "Outdoor array (tempf)": "Stazione esterna (tempf)",
     "Relative (baromrelin)": "Relativa (baromrelin)",
     "Absolute (baromabsin)": "Assoluta (baromabsin)",
@@ -227,6 +247,18 @@ OPTIONS = {
 # Each key is the exact content of a C string literal.  Format specifiers
 # must stay the same and in the same order (checked by make_ita.py).
 CPP = {
+    # zones and login of the web UI
+    "Waiting for the zone valves": "In attesa delle valvole di zona",
+    "not available with zone control": "non disponibile con il controllo a zone",
+    "zone control switched on": "controllo a zone acceso",
+    "No zones yet": "Ancora nessuna zona",
+    "MQTT not connected: no data from the zones": "MQTT non connesso: nessun dato dalle zone",
+    "Zones asking for heat: %d of %d": "Zone che chiedono calore: %d su %d",
+    ", waiting for the valves": ", in attesa delle valvole",
+    ", %d without data": ", %d senza dati",
+    " (MQTT not connected)": " (MQTT non connesso)",
+    "Off: use only letters, digits and common symbols": "Spento: usare solo lettere, cifre e simboli comuni",
+    "On, username ": "Acceso, utente ",
     # pressure source
     "ENV III, absolute": "ENV III, assoluta",
     "ENV III, sea level (altitude)": "ENV III, livello del mare (altitudine)",
@@ -630,8 +662,79 @@ UI = {
     "Ecowitt temperature sensor": "Sensore di temperatura Ecowitt",
     "<b>Gateway</b>: sensor built into the gateway (tempinf / humidityin). ":
         "<b>Gateway</b>: sensore interno del gateway (tempinf / humidityin). ",
-    "<b>CH1\\u2026CH8</b>: external WN31 / WH31 sensors (temp1f\\u2026temp8f). <b>Outdoor array</b>: weather station (tempf).":
-        "<b>CH1\\u2026CH8</b>: sensori esterni WN31 / WH31 (temp1f\\u2026temp8f). <b>Stazione esterna</b>: stazione meteo (tempf).",
+    "<b>CH1\\u2026CH8</b>: external WN31 / WH31 sensors (temp1f\\u2026temp8f). <b>Outdoor array</b>: weather station (tempf). ":
+        "<b>CH1\\u2026CH8</b>: sensori esterni WN31 / WH31 (temp1f\\u2026temp8f). <b>Stazione esterna</b>: stazione meteo (tempf). ",
+    "<b>WN34</b>: temperature-only probes (tf_ch1\\u2026tf_ch8), for example on the flow pipe or in a storage tank.":
+        "<b>WN34</b>: sonde di sola temperatura (tf_ch1\\u2026tf_ch8), per esempio sul tubo di mandata o in un accumulo.",
+    "With the <b>MQTT server</b> of a thermostat and more than 4 thermostats, switch it off on all of them: its memory for retained messages is small.":
+        "Con il <b>server MQTT</b> di un termostato e pi\u00f9 di 4 termostati, spegnerlo su tutti: la sua memoria per i messaggi retained \u00e8 piccola.",
+    # ---- zones
+    "Thermostat off: no heat for the zones": "Termostato spento: niente calore per le zone",
+    "This thermostat drives the boiler for every zone: while it is off, the boiler stays off.":
+        "Questo termostato comanda la caldaia per tutte le zone: finch\u00e9 \u00e8 spento, la caldaia resta spenta.",
+    "Boiler thermostat": "Termostato della caldaia",
+    "It follows the requests of the zones: the setpoint and the schedule of this page have no effect (its own room is not a zone).":
+        "Segue le richieste delle zone: il setpoint e il programma di questa pagina non hanno effetto (la sua stanza non \u00e8 una zona).",
+    "No temperature data for the own room": "Nessun dato di temperatura per la propria stanza",
+    "The zones go on, the own room is not counted. If this thermostat has no sensor, switch off \\u201cOwn room is a zone\\u201d in Settings.":
+        "Le zone continuano, la propria stanza non conta. Se questo termostato non ha un sensore, spegni \\u201cStanza propria come zona\\u201d nelle impostazioni.",
+    "Zones without data": "Zone senza dati",
+    ": no message for more than 2 minutes. Their requests are not counted.": ": nessun messaggio da pi\u00f9 di 2 minuti. Le loro richieste non contano.",
+    "Zones": "Zone",
+    "One thermostat per room and one boiler. Each <b>room</b> thermostat opens its own zone valve and sends its ":
+        "Un termostato per stanza e una sola caldaia. Ogni termostato di <b>stanza</b> apre la sua valvola di zona e invia la sua ",
+    "request of heat; the thermostat wired to the <b>boiler</b> switches it on while at least one room asks. ":
+        "richiesta di calore; il termostato collegato alla <b>caldaia</b> la tiene accesa finch\u00e9 almeno una stanza lo chiede. ",
+    "The messages travel on MQTT: all the thermostats must use the same broker, or the <b>MQTT server</b> of the one at the boiler, ":
+        "I messaggi viaggiano su MQTT: tutti i termostati devono usare lo stesso broker, oppure il <b>server MQTT</b> di quello della caldaia, ",
+    "and the same <b>Topic prefix</b> (it is so by default).": "e lo stesso <b>Prefisso topic</b> (di default \u00e8 gi\u00e0 cos\u00ec).",
+    "No zones yet: switch on \\u201cHeat request to boiler\\u201d on the thermostats of the rooms, and check that the topic prefix is the same.":
+        "Ancora nessuna zona: accendi \\u201cRichiesta calore alla caldaia\\u201d sui termostati delle stanze e controlla che il prefisso topic sia lo stesso.",
+    "Topic of this zone": "Topic di questa zona",
+    "Topics of the zones": "Topic delle zone",
+    "asks for heat": "chiede calore",
+    "satisfied": "a temperatura",
+    "no data": "nessun dato",
+    "other mode": "altro modo",
+    "Temperature / setpoint, request, time since the last message. A zone silent for 2 minutes is not counted; ":
+        "Temperatura / setpoint, richiesta, tempo dall'ultimo messaggio. Una zona silenziosa da 2 minuti non conta; ",
+    "without messages the boiler stays off.": "senza messaggi la caldaia resta spenta.",
+    "Zone status": "Stato delle zone",
+    "This thermostat is in a room": "Questo termostato \u00e8 in una stanza",
+    "Heat request to boiler": "Richiesta calore alla caldaia",
+    "Sends the request of this room (and its temperature) to the thermostat of the boiler, every 30 seconds and at every change.":
+        "Invia la richiesta di questa stanza (e la sua temperatura) al termostato della caldaia, ogni 30 secondi e a ogni cambiamento.",
+    "Zone name": "Nome zona",
+    "Shown in the list of the zones. Empty = device name.": "Mostrato nell'elenco delle zone. Vuoto = nome del dispositivo.",
+    "Living room": "Soggiorno",
+    "This thermostat drives the boiler": "Questo termostato comanda la caldaia",
+    "Zone control": "Controllo a zone",
+    "The output of this thermostat (relay, MQTT or OpenTherm) follows the requests of the zones. Only on the thermostat of the boiler.":
+        "L'uscita di questo termostato (rel\u00e8, MQTT o OpenTherm) segue le richieste delle zone. Solo sul termostato della caldaia.",
+    "Own room is a zone": "Stanza propria come zona",
+    "<b>On</b>: its own room counts too, with its sensor and setpoint. <b>Off</b>: it only drives the boiler, and needs no sensor.":
+        "<b>Acceso</b>: conta anche la sua stanza, con il suo sensore e il suo setpoint. <b>Spento</b>: comanda solo la caldaia e non ha bisogno di un sensore.",
+    "Valve opening time": "Tempo apertura valvole",
+    "The boiler starts only after a zone has been asking for this long, so that its valve is open. ":
+        "La caldaia parte solo dopo che una zona chiede calore da questo tempo, cos\u00ec la sua valvola \u00e8 aperta. ",
+    "Thermoelectric heads take about 3 minutes; 0 = no wait.": "Le testine elettrotermiche impiegano circa 3 minuti; 0 = nessuna attesa.",
+    "<span>MQTT is off: the messages of the zones cannot travel. Set up <b>MQTT broker</b> above.</span>":
+        "<span>MQTT \u00e8 spento: i messaggi delle zone non possono viaggiare. Configura <b>Broker MQTT</b> qui sopra.</span>",
+    # ---- login of the web UI
+    "Web login": "Login WebUI",
+    "Username and password for this web UI, its commands and the firmware upload. Without a password anybody on the network can use them. ":
+        "Nome utente e password per questa WebUI, i suoi comandi e il caricamento del firmware. Senza password chiunque nella rete pu\u00f2 usarli. ",
+    "The login does not encrypt the connection, and does not cover the MQTT server nor the Ecowitt HTTP receiver.":
+        "Il login non cifra la connessione e non protegge il server MQTT n\u00e9 il ricevitore HTTP Ecowitt.",
+    "Username: only letters without accents, digits and common symbols (not \" \\\\ : ,)": "Utente: solo lettere senza accenti, cifre e simboli comuni (non \" \\\\ : ,)",
+    "Password: only letters without accents, digits and common symbols": "Password: solo lettere senza accenti, cifre e simboli comuni",
+    "Empty = <b>admin</b>.": "Vuoto = <b>admin</b>.",
+    "Write-only. Clear it to switch the login off. If you forget it: factory reset with the button on the device.":
+        "Solo scrittura. Cancellala per spegnere il login. Se la dimentichi: reset di fabbrica con il pulsante sul dispositivo.",
+    "Remove the password? Anybody on the network will be able to use this web UI.":
+        "Togliere la password? Chiunque nella rete potr\u00e0 usare questa WebUI.",
+    "Login active: the browser now asks for username and password": "Login attivo: ora il browser chiede utente e password",
+    "Login switched off": "Login spento",
     "Ecowitt pressure": "Pressione Ecowitt",
     "<b>Relative</b>: sea-level value as calibrated in the gateway (baromrelin). ":
         "<b>Relativa</b>: valore al livello del mare, come calibrato nel gateway (baromrelin). ",
@@ -744,18 +847,21 @@ UI = {
     "Check that the broker certificate matches the address (TLS only).": "Controlla che il certificato del broker corrisponda all'indirizzo (solo TLS).",
     "Empty = device name.": "Vuoto = nome del dispositivo.",
     "Topic prefix": "Prefisso topic",
-    "Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.":
-        "Radice di tutti i topic personalizzati. Vuoto = <code>thermostat/&lt;nome dispositivo&gt;</code>.",
+    "Root of the topics, with one or more levels: the same on all the thermostats of one heating system. ":
+        "Radice dei topic, a uno o pi\u00f9 livelli: la stessa su tutti i termostati dello stesso impianto. ",
+    "Empty = <code>copernitherm</code>.": "Vuoto = <code>copernitherm</code>.",
+    "Topic name": "Nome topic",
+    "This thermostat, after the prefix. Empty = device name.": "Questo termostato, dopo il prefisso. Vuoto = nome del dispositivo.",
     "Publish interval": "Intervallo di pubblicazione",
-    "Periodic publication of <code>&lt;prefix&gt;/state</code>. The single topics ":
-        "Pubblicazione periodica di <code>&lt;prefix&gt;/state</code>. I topic singoli ",
+    "Periodic publication of <code>/state</code>. The single topics ":
+        "Pubblicazione periodica di <code>/state</code>. I topic singoli ",
     "(<code>/relay</code>, <code>/temperature</code>, \\u2026) are published once per change, and all of them again at every connection.":
         "(<code>/relay</code>, <code>/temperature</code>, \\u2026) si pubblicano una volta per ogni cambio, e tutti di nuovo a ogni connessione.",
     "Retained messages": "Messaggi retained",
     "<b>On</b>: state, config and status topics carry the retain flag (the broker keeps the last value for new subscribers). ":
         "<b>Acceso</b>: i topic state, config e status hanno il flag retain (il broker conserva l'ultimo valore per i nuovi iscritti). ",
-    "<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained.":
-        "<b>Spento</b>: nulla è retained, last will compreso; i valori ancora conservati dal broker vengono cancellati alla riconnessione. <code>/event</code> non è mai retained.",
+    "<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained. ":
+        "<b>Spento</b>: nulla è retained, last will compreso; i valori ancora conservati dal broker vengono cancellati alla riconnessione. <code>/event</code> non è mai retained. ",
     "Reconnect": "Riconnetti",
     "Reconnecting": "Riconnessione",
     "Topics": "Topic",
@@ -839,8 +945,8 @@ UI = {
         "Salva tutte le impostazioni in un file su questo computer, per ricaricarle qui o su un altro ",
     "thermostat: the three control profiles and the <b>weekly schedule</b> are included; passwords and WiFi are not. ":
         "termostato: sono compresi i tre profili di regolazione e il <b>programma settimanale</b>; le password e il WiFi no. ",
-    "On another thermostat its MQTT client ID, topic prefix and MQTT server switch are kept.":
-        "Su un altro termostato restano il suo client ID MQTT, il prefisso dei topic e l'interruttore del server MQTT.",
+    "On another thermostat its MQTT client ID, topic name and MQTT server switch are kept.":
+        "Su un altro termostato restano il suo client ID MQTT, il nome topic e l'interruttore del server MQTT.",
     "Download backup": "Scarica backup",
     "Restore": "Ripristina",
     "Restore from file": "Ripristina da file",
@@ -853,8 +959,8 @@ UI = {
     " control profiles saved from ": " profili di regolazione salvati da ",
     "a thermostat": "un termostato",
     " on ": " il ",
-    "It comes from another thermostat: the MQTT client ID, topic prefix and MQTT server switch of this one are kept; ":
-        "Proviene da un altro termostato: di questo restano il client ID MQTT, il prefisso dei topic e l'interruttore del server MQTT; ",
+    "It comes from another thermostat: the MQTT client ID, topic name and MQTT server switch of this one are kept; ":
+        "Proviene da un altro termostato: di questo restano il client ID MQTT, il nome topic e l'interruttore del server MQTT; ",
     "check the Ecowitt sensor and the MQTT broker afterwards. ": "dopo, controlla il sensore Ecowitt e il broker MQTT. ",
     "It comes from another model: the settings this one does not have are skipped. ":
         "Proviene da un altro modello: le impostazioni che questo non ha vengono saltate. ",
@@ -963,8 +1069,7 @@ UI_FRAGMENTS = [
      "segmented(K.mode, [{ value: 'Heating', label: 'Caldo', icon: 'flame', cls: 'heat' }, { value: 'Cooling', label: 'Freddo', icon: 'snow', cls: 'cool' }])"),
     ("numberField(K.mqPort, 'Port', ", "numberField(K.mqPort, 'Porta', "),
     ("textField(K.clientId, 'Client ID', 'Empty = device name.', 'automatic'),", "textField(K.clientId, 'Client ID', 'Empty = device name.', 'automatico'),"),
-    ("'Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.', 'automatic'),",
-     "'Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.', 'automatico'),"),
+    ("'This thermostat, after the prefix. Empty = device name.', 'automatic'),", "'This thermostat, after the prefix. Empty = device name.', 'automatico'),"),
     ("textField(K.user, 'Username', null, 'optional'),", "textField(K.user, 'Username', null, 'facoltativo'),"),
     ("numberField(K.srvPort, 'Port', ", "numberField(K.srvPort, 'Porta', "),
     ("(this thermostat does it by itself).', 'optional'),", "(this thermostat does it by itself).', 'facoltativo'),"),
@@ -977,6 +1082,7 @@ UI_FRAGMENTS = [
      "    if (s.indexOf('riscald') === 0) return ['heating', 'flame'];\n    if (s.indexOf('raffredd') === 0) return ['cooling', 'snow'];\n"
      "    if (s.indexOf('guasto') >= 0 || s.indexOf('surriscald') >= 0) return ['fault', 'alert'];\n    if (s.indexOf('auto-tune') >= 0) return ['autotune', 'tune'];\n"
      "    if (s === 'spento') return ['', 'power'];"),
+    ("if (s.indexOf('waiting for the zone') === 0)", "if (s.indexOf('in attesa delle valvole') === 0)"),
     ("(pt ? (pt.indexOf('abs') === 0 ? ' (abs.)' : ' (rel.)') : '')", "(pt ? (pt.indexOf('ass') === 0 ? ' (abs.)' : ' (rel.)') : '')"),
 ]
 
@@ -1023,9 +1129,18 @@ MOCK = {
     "3 missed": "3 mancate",
     "The boiler accepts 50.0 °C instead of 60.0 °C.": "La caldaia accetta 50.0 °C invece di 60.0 °C.",
     "accepts 50.0": "accetta 50.0",
+    "Zones asking for heat: 1 of 4, 1 without data": "Zone che chiedono calore: 1 su 4, 1 senza dati",
+    "Zones asking for heat: 1 of 4": "Zone che chiedono calore: 1 su 4",
+    "Zones asking for heat: 2 of 4": "Zone che chiedono calore: 2 su 4",
+    "no heat for the zones": "niente calore per le zone",
+    "The zones go on": "Le zone continuano",
+    "relay is kept OFF": "rel\u00e8 resta spento",
 }
 # texts of the C++ tests
 CPP_TEST = {
+    "Zones asking for heat: 2 of 5, waiting for the valves, 1 without data": "Zone che chiedono calore: 2 su 5, in attesa delle valvole, 1 senza dati",
+    "On, username admin": "Acceso, utente admin",
+    "Off: ": "Spento: ",
     "MQTT, sea level (300 m)": "MQTT, livello del mare (300 m)",
     "MQTT, sea level (altitude 0 m: not reduced)": "MQTT, livello del mare (altitudine 0 m: non ridotta)",
     "of %d measured": "di %d misurato",
@@ -1048,6 +1163,7 @@ CPP_TEST = {
 }
 TEST_PY_FRAGMENTS = {
     "tests/mock_esphome.py": [
+        ("""f"On, username {LOGIN['user'] or 'admin'}\"""", """f"Acceso, utente {LOGIN['user'] or 'admin'}\""""),
         ('[f"External CH{i} (temp{i}f)" for i in range(1, 9)]', '[f"Esterno CH{i} (temp{i}f)" for i in range(1, 9)]'),
         ('for _i, _d in enumerate(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]):',
          'for _i, _d in enumerate(["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]):'),

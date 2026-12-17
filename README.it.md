@@ -23,11 +23,12 @@ Sviluppato con l'AI (Claude).
 
 ## Funzioni
 
-- **WebUI** nel firmware: pagine *Home*, *Schedule* e *Settings*, log in tempo reale, aggiornamento del firmware.
+- **WebUI** nel firmware: pagine *Home*, *Schedule* e *Settings*, log in tempo reale, aggiornamento del firmware, login facoltativo.
 - **Temperatura** dall'ENV III, da MQTT (JSON) o da un gateway Ecowitt, con ritorno automatico al sensore locale.
 - **Regolazione**: isteresi o **PID** con auto-tune, riscaldamento o raffrescamento, tre **profili di regolazione** (pompa di calore, caldaia, personalizzato).
 - **Uscite**: relè (anche invertito, per valvole di zona normalmente aperte), MQTT oppure **OpenTherm** per le caldaie modulanti.
 - **Programma settimanale**, un setpoint per ogni ora.
+- **Controllo a zone**: un termostato per stanza, e la caldaia funziona solo mentre almeno una stanza chiede calore.
 - **Server MQTT integrato** per le case senza broker (multizona).
 - **Home Assistant** con l'API nativa di ESPHome; **backup delle impostazioni** su file.
 - **Sicurezza**: relè spento con qualsiasi guasto dei sensori e, sulla Shelly, in caso di surriscaldamento.
@@ -53,11 +54,12 @@ L'uscita OpenTherm finora è stata provata solo con un simulatore di caldaia. Se
 | Pagina | Contenuto |
 |---|---|
 | [Provalo con la tua caldaia](docs/it/try-your-boiler.md) | una prova OpenTherm in pochi passi, e la segnalazione |
-| [Installazione e configurazione](docs/it/install.md) | collegamenti, compilazione, primo flash, WiFi, Home Assistant, backup, valori iniziali |
+| [Installazione e configurazione](docs/it/install.md) | collegamenti, compilazione, primo flash, WiFi, login della WebUI, Home Assistant, backup, valori iniziali |
 | [Funzioni](docs/it/features.md) | tutte le funzioni nel dettaglio |
 | [Hardware](docs/it/hardware.md) | Shelly 1 Gen3 e Gen4, ENV III sulla Shelly, LED, consumi, usura della flash |
 | [Sorgenti di temperatura](docs/it/sensors.md) | pressione atmosferica, Ecowitt |
 | [Regolazione](docs/it/control.md) | programma settimanale, logica di controllo, profili di regolazione, relè invertito |
+| [Controllo a zone](docs/it/zones.md) | un termostato per stanza e una sola caldaia |
 | [OpenTherm](docs/it/opentherm.md) | adattatore, funzionamento, letture, simulatore di caldaia |
 | [Compatibilità delle caldaie](docs/it/boilers.md) | opzioni di compatibilità, caldaie segnalate dagli utenti di OTGateway |
 | [MQTT](docs/it/mqtt.md) | topic e comandi, server MQTT integrato |

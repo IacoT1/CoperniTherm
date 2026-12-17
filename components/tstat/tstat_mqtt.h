@@ -6,7 +6,7 @@
 //  the ESP-IDF esp-mqtt client instead, so that:
 //    * broker, port, credentials, TLS mode, client id and topic prefix can be
 //      changed at runtime from the web UI / Home Assistant / MQTT itself
-//    * only the dedicated custom topics are used (<prefix>/...)
+//    * only the dedicated custom topics are used (<base>/...)
 //    * Home Assistant keeps using the native ESPHome API, untouched.
 //
 //  Threading:  esp-mqtt runs in its own FreeRTOS task.  Its event handler only
@@ -53,9 +53,18 @@
 namespace tstat {
 
 static const char *const MQTT_TAG = "tstat.mqtt";
-// availability payloads on <prefix>/status (all custom topics carry JSON objects)
+// availability payloads on <base>/status (all custom topics carry JSON objects)
 static const char *const MQTT_STATUS_ONLINE = "{\"status\":\"online\"}";
 static const char *const MQTT_STATUS_OFFLINE = "{\"status\":\"offline\"}";
+// Every topic is <prefix>/<name>/...: the prefix is the same on all the
+// thermostats of one heating system, the name tells them apart.  Below,
+// <base> = <prefix>/<name>.
+// Default prefix. Up to v1.13.5 it was "thermostat", a name that any other
+// device could use.
+static const char *const TOPIC_ROOT = "copernitherm";
+static const char *const OLD_TOPIC_ROOT = "thermostat";
+// Messages of the zones (tstat_zones.h), on <base>/zone
+static const char *const ZONE_LEAF = "/zone";
 
 enum MqttSecurity : uint8_t { SEC_NONE = 0, SEC_TLS_BUNDLE = 1, SEC_TLS_CUSTOM_CA = 2, SEC_TLS_INSECURE = 3 };
 
@@ -281,7 +290,8 @@ inline float f_to_c(float f) { return std::isnan(f) ? NAN : (f - 32.0f) * 5.0f /
 inline float inhg_to_hpa(float p) { return std::isnan(p) ? NAN : p * 33.8639f; }
 
 // channel: 0 = gateway (tempinf / humidityin), 1..8 = external WH31 channels
-// (temp<n>f / humidity<n>), 9 = outdoor array (tempf / humidity).
+// (temp<n>f / humidity<n>), 9 = outdoor array (tempf / humidity), 10..17 =
+// temperature-only sensors WN34, CH1..CH8 (tf_ch<n>, no humidity).
 // Returns false if the payload is not Ecowitt data or the channel is missing.
 // p_rel = baromrelin (sea level, as calibrated in the gateway), p_abs = baromabsin (station)
 inline bool parse_ecowitt(const std::string &payload, int channel, float &t, float &h, float &p_rel, float &p_abs) {
@@ -294,18 +304,20 @@ inline bool parse_ecowitt(const std::string &payload, int channel, float &t, flo
   } else if (channel <= 8) {
     tk = "temp" + std::to_string(channel) + "f";
     hk = "humidity" + std::to_string(channel);
-  } else {
+  } else if (channel == 9) {
     tk = "tempf";
     hk = "humidity";
+  } else {
+    tk = "tf_ch" + std::to_string(channel - 9);
   }
   t = f_to_c(form_float(payload, tk));
-  h = form_float(payload, hk);
+  if (!hk.empty()) h = form_float(payload, hk);
   p_rel = inhg_to_hpa(form_float(payload, "baromrelin"));
   p_abs = inhg_to_hpa(form_float(payload, "baromabsin"));
   return !std::isnan(t);
 }
 
-// Payload of <prefix>/set/<key>. Accepted forms:
+// Payload of <base>/set/<key>. Accepted forms:
 //   21.5   heat   "heat"   {"<key>": 21.5}   {"value": 21.5}
 inline std::string command_value(const std::string &key, const std::string &payload) {
   const std::string p = trim(payload);
@@ -323,20 +335,40 @@ inline std::string command_value(const std::string &key, const std::string &payl
 }
 
 // ------------------------------------------------------------- settings ----
+// Up to v1.13.5 one setting held prefix and name together (home/boiler), and an
+// empty one meant thermostat/<device name>.  Values of the two settings that
+// give the same topics as before, for the first start after the update.
+// version: 0 = settings saved before v1.14.0, 1 = by a test build of v1.14.0
+struct TopicSettings {
+  std::string prefix, name;
+};
+inline TopicSettings split_topic(int version, bool mqtt_enabled, const std::string &old, const std::string &device) {
+  const std::string p = strip_slashes(old);
+  if (p.empty()) return {version < 1 && mqtt_enabled ? OLD_TOPIC_ROOT : "", ""};
+  const size_t s = p.rfind('/');
+  const std::string name = s == std::string::npos ? p : p.substr(s + 1);
+  return {s == std::string::npos ? std::string("/") : strip_slashes(p.substr(0, s)), name == device ? std::string() : name};
+}
+
+// Topics of the zones heard by the thermostat of the boiler: all the names
+// under its own prefix.  home -> home/+/zone
+inline std::string zone_filter(const std::string &prefix) { return (prefix.empty() ? "" : prefix + "/") + "+" + ZONE_LEAF; }
+
 struct MqttSettings {
   bool enabled = false;
   std::string host;
   uint16_t port = 1883;
-  std::string username, password, client_id, prefix, sensor_topic, ecowitt_topic;
+  std::string username, password, client_id, prefix, topic_name, sensor_topic, ecowitt_topic;
   MqttSecurity security = SEC_NONE;
   bool verify_host = true;
   bool retain = true;  // retain flag of the state topics and of the last will
+  bool zones = false;  // zone control: receive the messages of the zones
 
   bool operator==(const MqttSettings &o) const {
     return enabled == o.enabled && host == o.host && port == o.port && username == o.username &&
-           password == o.password && client_id == o.client_id && prefix == o.prefix &&
+           password == o.password && client_id == o.client_id && prefix == o.prefix && topic_name == o.topic_name &&
            sensor_topic == o.sensor_topic && ecowitt_topic == o.ecowitt_topic && security == o.security &&
-           verify_host == o.verify_host && retain == o.retain;
+           verify_host == o.verify_host && retain == o.retain && zones == o.zones;
   }
   bool operator!=(const MqttSettings &o) const { return !(*this == o); }
 
@@ -363,10 +395,22 @@ struct MqttSettings {
     sensor_topic = trim(sensor_topic);
     ecowitt_topic = trim(ecowitt_topic);
   }
+  // "Topic prefix": one or more levels, empty = copernitherm, "/" = none
+  std::string effective_root() const {
+    const std::string p = strip_slashes(prefix);
+    return p.empty() && trim(prefix).empty() ? std::string(TOPIC_ROOT) : p;
+  }
+  // "Topic name": one level, empty = device name
+  std::string effective_name() const {
+    std::string n = strip_slashes(topic_name);
+    for (char &c : n)
+      if (c == '/' || c == '+' || c == '#') c = '-';
+    return n.empty() ? std::string(esphome::App.get_name().c_str()) : n;
+  }
+  // <base>: everything of this thermostat is published under it
   std::string effective_prefix() const {
-    std::string p = strip_slashes(prefix);
-    if (p.empty()) p = "thermostat/" + esphome::App.get_name();
-    return p;
+    const std::string r = effective_root();
+    return r.empty() ? effective_name() : r + "/" + effective_name();
   }
   std::string effective_client_id() const { return client_id.empty() ? esphome::App.get_name() : client_id; }
   bool configured() const { return enabled && !host.empty(); }
@@ -441,11 +485,12 @@ class MqttBridge {
     job->prefix = desired_.effective_prefix();
     job->client_id = desired_.effective_client_id();
     job->status_topic = job->prefix + "/status";
-    job->subscriptions.push_back(job->prefix + "/set/#");  // <prefix>/set and <prefix>/set/<key>
-    job->subscriptions.push_back(job->prefix + "/+/set");  // <prefix>/<key>/set
+    job->subscriptions.push_back(job->prefix + "/set/#");  // <base>/set and <base>/set/<key>
+    job->subscriptions.push_back(job->prefix + "/+/set");  // <base>/<key>/set
     if (!desired_.sensor_topic.empty()) job->subscriptions.push_back(desired_.sensor_topic);
     if (!desired_.ecowitt_topic.empty() && desired_.ecowitt_topic != desired_.sensor_topic)
       job->subscriptions.push_back(desired_.ecowitt_topic);
+    if (desired_.zones) job->subscriptions.push_back(zone_filter());
     const char *err = check_security_(desired_);
     if (err != nullptr) {
       delete job;
@@ -530,7 +575,7 @@ class MqttBridge {
     }
     for (auto &m : q) f(m.topic, m.payload);
   }
-  // "<prefix>/set" -> "" ; "<prefix>/set/mode" -> "mode" ; "<prefix>/mode/set" -> "mode"
+  // "<base>/set" -> "" ; "<base>/set/mode" -> "mode" ; "<base>/mode/set" -> "mode"
   bool command_key(const std::string &t, std::string &key) const {
     const std::string base = prefix_ + "/set";
     if (t == base) {
@@ -555,6 +600,8 @@ class MqttBridge {
   bool is_sensor_topic(const std::string &t) const {
     return !desired_.sensor_topic.empty() && topic_matches(desired_.sensor_topic, t);
   }
+  std::string zone_filter() const { return tstat::zone_filter(desired_.effective_root()); }
+  bool is_zone_topic(const std::string &t) const { return desired_.zones && topic_matches(zone_filter(), t); }
   std::string status() const {
     std::lock_guard<std::mutex> l(st_mtx_);
     return status_;
@@ -799,7 +846,7 @@ class MqttBridge {
   bool dirty_ = false, force_ = false, net_ready_ = false;
   esp_mqtt_client_handle_t client_ = nullptr;
   Job *job_ = nullptr;
-  std::string prefix_ = "thermostat";
+  std::string prefix_ = "copernitherm";
   uint32_t last_ok_ms_ = 0, applied_ms_ = 0;
 
   // hand-over from the configuration task

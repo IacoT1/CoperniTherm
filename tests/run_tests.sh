@@ -15,6 +15,7 @@ check() {  # command [args...]: prints the last line of its output, and the fail
 echo "== control simulation";   g++ -std=gnu++17 -O2 -I stub -o /tmp/sim_core sim_core.cpp && check /tmp/sim_core || bad
 echo "== MQTT bridge";          g++ -std=gnu++17 -O1 $INC mqtt_bridge_test.cpp -o /tmp/mqtt_test -lpthread && check /tmp/mqtt_test || bad
 echo "== Ecowitt HTTP receiver"; g++ -std=gnu++17 -O1 $INC http_receiver_test.cpp -o /tmp/http_test -lpthread && check /tmp/http_test || bad
+echo "== zones and web login";  g++ -std=gnu++17 -O1 -Wall $INC zones_test.cpp -o /tmp/zones_test -lpthread && check /tmp/zones_test || bad
 echo "== MQTT server (broker)"; g++ -std=gnu++17 -O1 -DTSTAT_BROKER_TEST_SNDBUF=8192 -I stub -I ../components/tstat broker_host.cpp -o /tmp/broker_host -lpthread && check python3 broker_test.py /tmp/broker_host || bad
 echo "== OpenTherm boiler simulator"; g++ -std=gnu++17 -O2 -I ../components/otsim otsim_test.cpp -o /tmp/otsim_test && check /tmp/otsim_test || bad
 echo "== OpenTherm guard";      g++ -std=gnu++17 -O2 -Wall -I ../components/tstat -I ../components/otsim otguard_test.cpp -o /tmp/otguard_test && check /tmp/otguard_test || bad

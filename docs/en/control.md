@@ -40,7 +40,7 @@ The same thermostat can drive very different systems, for example a heat pump th
 - algorithm, hysteresis, minimum ON/OFF times;
 - Kp, Ki, Kd and PID cycle;
 - auto-tune options (rule, band, cycles, maximum waits);
-- **output** (*Output*): **Relay** (only the relay contact), **MQTT** (only the `<prefix>/relay` topic, the relay stays open), **Relay + MQTT**, or **OpenTherm** (flow temperature to a modulating boiler, the relay stays open; see [OpenTherm](opentherm.md#opentherm-modulating-boilers)).
+- **output** (*Output*): **Relay** (only the relay contact), **MQTT** (only the `<base>/relay` topic, the relay stays open), **Relay + MQTT**, or **OpenTherm** (flow temperature to a modulating boiler, the relay stays open; see [OpenTherm](opentherm.md#opentherm-modulating-boilers)).
 
 The web UI fields and the Home Assistant entities always show the active profile. Choosing a profile loads its values; every change, auto-tune result included, is saved in the active profile. Changing profile resets the PID and stops a running auto-tune. Setpoint, weekly schedule, temperature source and everything else are shared by the three profiles. To prepare a profile without driving the system, choose it with the thermostat off.
 
@@ -56,9 +56,11 @@ Factory values:
 
 Kp 0.5 / Ki 0.0005 / Kd 0 and the Tyreus-Luyben rule with a 0.2 °C band for all. **After an update from an earlier version** the active profile is *Custom*, with the settings already present and the relay + MQTT output: the thermostat works exactly as before, until another profile is chosen.
 
-With the *Relay* output the `<prefix>/relay` topic stays `OFF`: the `relay` field (topic, `state` and event) always means the MQTT output, i.e. the command for Node-RED. `<prefix>/state` also contains `relay_output` (relay contact), `demand` (request of the controller, whatever the output), `profile` and `output`; `<prefix>/profile` publishes them at every change. In Home Assistant *Relay* is the contact, *Output active* the request of the controller.
+With the *Relay* output the `<base>/relay` topic stays `OFF`: the `relay` field (topic, `state` and event) always means the MQTT output, i.e. the command for Node-RED. `<base>/state` also contains `relay_output` (relay contact), `demand` (request of the controller, whatever the output), `profile` and `output`; `<base>/profile` publishes them at every change. In Home Assistant *Relay* is the contact, *Output active* the request of the controller.
 
-From Node-RED, `{"profile":"boiler"}` on `<prefix>/set` is enough. In a message with several keys, `profile` and `setpoint_max` are applied first: the other values of the same message therefore go into the given profile, for example `{"profile":"heat_pump","hysteresis":0.4}`.
+From Node-RED, `{"profile":"boiler"}` on `<base>/set` is enough. In a message with several keys, `profile` and `setpoint_max` are applied first: the other values of the same message therefore go into the given profile, for example `{"profile":"heat_pump","hysteresis":0.4}`.
+
+With several rooms and one boiler, the output of the thermostat of the boiler can follow the requests of the others: see [Zone control](zones.md).
 
 ## Inverted relay
 

@@ -4,7 +4,8 @@ Loads the C++ headers of this folder into the build and makes sure the
 ESP-IDF pieces used by the runtime-configurable MQTT bridge are part of the
 firmware:
 
-* ESP-IDF ``mqtt`` component (esp-mqtt client)
+* the esp-mqtt client: ESP-IDF ``mqtt`` component up to ESP-IDF 5, managed
+  component ``espressif/mqtt`` from ESP-IDF 6 (default since ESPHome 2026.12)
 * ESP-IDF ``esp_http_server`` (Ecowitt HTTP receiver, its own port)
 * lwIP sockets for the built-in MQTT server (``mqtt_server_max_clients``)
 * mbedTLS certificate bundle (``TLS (CA bundle)`` security mode)
@@ -35,6 +36,10 @@ def _require_esp32(config):
 
 CONF_MQTT_SERVER_MAX_CLIENTS = "mqtt_server_max_clients"
 
+# esp-mqtt for ESP-IDF 6: the same version used by ESPHome's mqtt component
+MQTT_COMPONENT = "espressif/mqtt"
+MQTT_COMPONENT_VERSION = "1.0.0"
+
 
 def _consume_sockets(config):
     """Reserve the sockets used by the MQTT client (1), by the Ecowitt HTTP
@@ -63,7 +68,16 @@ CONFIG_SCHEMA = cv.All(
     _consume_sockets,
 )
 
-_HEADERS = ("tstat_core.h", "tstat_mqtt_ca.h", "tstat_mqtt.h", "tstat_http.h", "tstat_clock.h", "tstat_broker.h")
+_HEADERS = (
+    "tstat_core.h",
+    "tstat_mqtt_ca.h",
+    "tstat_mqtt.h",
+    "tstat_http.h",
+    "tstat_clock.h",
+    "tstat_broker.h",
+    "tstat_zones.h",
+    "tstat_login.h",
+)
 
 
 def _ensure_idf_component(name: str) -> None:
@@ -113,6 +127,24 @@ def _ensure_idf_component(name: str) -> None:
                 val.remove(name)
 
 
+def _enable_mqtt_client() -> None:
+    """Add the esp-mqtt client to the build.  ESP-IDF 6 no longer contains it:
+    it is the managed component ``espressif/mqtt``, as in ESPHome's own mqtt
+    component.  Being external, it does not pull in the TLS stack by itself."""
+    from esphome.components import esp32
+
+    idf_version = getattr(esp32, "idf_version", None)
+    if idf_version is None or idf_version() < cv.Version(6, 0, 0):
+        _ensure_idf_component("mqtt")
+        return
+    esp32.add_idf_component(name=MQTT_COMPONENT, ref=MQTT_COMPONENT_VERSION)
+    request_tls = getattr(esp32, "request_tls", None)
+    if callable(request_tls):
+        request_tls()
+    else:
+        _ensure_idf_component("esp-tls")
+
+
 def _sdkconfig(name: str, value) -> None:
     try:
         from esphome.components.esp32 import add_idf_sdkconfig_option
@@ -131,7 +163,7 @@ async def to_code(config):
     # ESPHome version does with component headers; #pragma once avoids doubles
     for header in _HEADERS:
         cg.add_global(cg.RawStatement(f'#include "esphome/components/tstat/{header}"'))
-    _ensure_idf_component("mqtt")
+    _enable_mqtt_client()
     _ensure_idf_component("esp_http_server")
     _sdkconfig("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
     _sdkconfig("CONFIG_ESP_TLS_INSECURE", True)

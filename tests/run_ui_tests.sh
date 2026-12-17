@@ -38,5 +38,6 @@ run 8092 name s3 tests/ui_test.py http://127.0.0.1:8092 tests/shots name
 run 8093 v2026 s3 tests/ui_test.py http://127.0.0.1:8093 tests/shots v2026
 run 8094 v2026 shelly tests/ui_test_shelly.py http://127.0.0.1:8094 tests/shots
 run 8095 object_id s3 tests/touch_test.py http://127.0.0.1:8095
+run 8096 v2026 s3 tests/ui_test_zones.py http://127.0.0.1:8096 tests/shots
 [ $FAIL -eq 0 ] && echo "UI TESTS: ALL PASSED" || echo "UI TESTS: FAILURES"
 exit $FAIL

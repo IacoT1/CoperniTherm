@@ -10,6 +10,7 @@
 
 #include "esphome_api.h"
 #include "esphome/core/log.h"
+#include "tstat_core.h"
 #include "tstat_mqtt.h"
 
 using namespace esphome;
@@ -181,7 +182,32 @@ int main() {
   CHECK(g_last && g_last->host == "10.0.0.5" && g_last->port == 1884, "host/port parsed");
   CHECK(g_last->transport == MQTT_TRANSPORT_OVER_TCP, "plain TCP");
   CHECK(g_last->client_id == g_name, "client id = device name");
-  CHECK(m.prefix() == "thermostat/" + g_name, "auto prefix");
+  CHECK(m.prefix() == "copernitherm/" + g_name, "auto prefix");
+  {
+    auto base = [](const char *prefix, const char *name) {
+      MqttSettings t;
+      t.prefix = prefix;
+      t.topic_name = name;
+      return t.effective_prefix();
+    };
+    CHECK(base("test1", "") == "test1/" + g_name && base("level1/level2/level3", "") == "level1/level2/level3/" + g_name, "prefix with any number of levels");
+    CHECK(base("home", "boiler") == "home/boiler" && base("/home/", " boiler/ ") == "home/boiler" && base("", "boiler") == "copernitherm/boiler", "prefix and name");
+    CHECK(base("/", "boiler") == "boiler" && base("home", "a/b+c#") == "home/a-b-c-", "no prefix; name on one level");
+    // after the update the topics must be the ones of before, whatever was set
+    auto same = [&](int version, bool mqtt, const char *old, const std::string &before) {
+      const TopicSettings t = split_topic(version, mqtt, old, g_name);
+      return base(t.prefix.c_str(), t.name.c_str()) == before;
+    };
+    CHECK(same(0, true, "", "thermostat/" + g_name), "update, empty prefix and MQTT in use: thermostat/<device>");
+    CHECK(same(0, false, "", "copernitherm/" + g_name) && same(1, true, "", "copernitherm/" + g_name), "new installation: copernitherm/<device>");
+    for (int v : {0, 1})
+      for (bool on : {true, false})
+        CHECK(same(v, on, "home/smart-thermostat", "home/smart-thermostat") && same(v, on, "a/b/c", "a/b/c") && same(v, on, "/a/b/", "a/b") &&
+                  same(v, on, "test1", "test1") && same(v, on, ("thermostat/" + g_name).c_str(), "thermostat/" + g_name), "update: same topics as before");
+    const TopicSettings t = split_topic(0, true, "home/smart-thermostat", g_name);
+    CHECK(t.prefix == "home" && t.name == "smart-thermostat", "prefix and name");
+    CHECK(split_topic(1, true, "thermostat/" + g_name, g_name).name.empty(), "the device name stays automatic");
+  }
   CHECK(g_last->lwt_topic == m.prefix() + "/status", "LWT topic");
   CHECK(g_last->lwt_msg == "{\"status\":\"offline\"}", "LWT payload is a JSON object");
   CHECK(g_last->subs.size() == 3 && g_last->subs[0] == m.prefix() + "/set/#" && g_last->subs[1] == m.prefix() + "/+/set",
@@ -208,14 +234,15 @@ int main() {
   CHECK(got.size() > 2 && m.is_sensor_topic(got[2].first) && got[2].second == "{\"temperature\": 22.25, \"humidity\": 40}",
         "fragmented sensor payload reassembled");
   CHECK(got.size() > 3 && !m.command_key(got[3].first, key) && !m.is_sensor_topic(got[3].first), "other topic ignored");
-  CHECK(got.size() > 4 && m.command_key(got[4].first, key) && key == "mode", "<prefix>/mode/set accepted");
-  CHECK(got.size() > 5 && !m.command_key(got[5].first, key), "<prefix>/mode (state topic) is not a command");
+  CHECK(got.size() > 4 && m.command_key(got[4].first, key) && key == "mode", "<base>/mode/set accepted");
+  CHECK(got.size() > 5 && !m.command_key(got[5].first, key), "<base>/mode (state topic) is not a command");
   CHECK(!m.command_key(m.prefix() + "/a/b/set", key), "nested key rejected");
 
   printf("4) change prefix + TLS -> reconnect\n");
   g_pub.clear();
   const std::string old_prefix = m.prefix();
-  s.prefix = "/house/thermo1/";
+  s.prefix = "/house/";
+  s.topic_name = "thermo1";
   s.security = SEC_TLS_BUNDLE;
   s.verify_host = false;
   m.configure(s);
@@ -379,7 +406,64 @@ int main() {
     CHECK(!form_value(gw, "temp", v) && form_value(gw, "temp1f", v) && v == "45.86", "exact key match");
   }
 
-  printf("8) helpers\n");
+  printf("8) Ecowitt temperature-only sensors (WN34)\n");
+  {
+    const std::string gw = "PASSKEY=A&tempinf=70.0&humidityin=50&baromrelin=30.059&temp1f=68.0&humidity1=45"
+                           "&tf_ch1=95.00&tf_batt1=1.44&tf_ch2=113.9&tf_batt2=1.50&tf_ch8=50.0&tf_batt8=1.46";
+    float t, h, p, pa;
+    CHECK(parse_ecowitt(gw, 10, t, h, p, pa) && std::fabs(t - 35.0f) < 0.01f && std::isnan(h) && std::fabs(p - 1017.9f) < 0.1f,
+          "WN34 CH1: 95 F -> 35 C, no humidity, pressure of the gateway");
+    CHECK(parse_ecowitt(gw, 11, t, h, p, pa) && std::fabs(t - 45.5f) < 0.01f, "WN34 CH2: 113.9 F -> 45.5 C");
+    CHECK(parse_ecowitt(gw, 17, t, h, p, pa) && std::fabs(t - 10.0f) < 0.01f, "WN34 CH8");
+    CHECK(!parse_ecowitt(gw, 12, t, h, p, pa), "WN34 CH3 missing");
+    CHECK(parse_ecowitt(gw, 1, t, h, p, pa) && std::fabs(t - 20.0f) < 0.01f && h == 45.0f, "CH1 (WN31) is another sensor");
+    CHECK(std::string(ecowitt_sensor_key(9)) == "outdoor" && std::string(ecowitt_sensor_key(10)) == "tf_ch1" &&
+              std::string(ecowitt_sensor_key(17)) == "tf_ch8" && std::string(ecowitt_sensor_key(18)) == "gateway", "keys");
+  }
+
+  printf("9) messages of the zones\n");
+  {
+    MqttSettings s;
+    s.enabled = true;
+    s.host = "192.168.1.10";
+    s.prefix = "home/floor1";  // same prefix = same heating system
+    s.topic_name = "boiler";
+    m.configure(s);
+    settle(m);
+    auto has = [&] { return std::find(g_last->subs.begin(), g_last->subs.end(), std::string("home/floor1/+/zone")) != g_last->subs.end(); };
+    CHECK(!has() && !m.is_zone_topic("home/floor1/abc/zone"), "no subscription without zone control");
+    s.zones = true;
+    m.configure(s);
+    settle(m);
+    CHECK(has() && m.is_zone_topic("home/floor1/abc/zone") && !m.is_zone_topic("home/floor1/abc/state"), "zone control: subscribed");
+    CHECK(m.prefix() == "home/floor1/boiler", "topics of the boiler");
+    CHECK(!m.is_zone_topic("home/floor2/abc/zone") && !m.is_zone_topic("home/abc/zone") && !m.is_zone_topic("copernitherm/abc/zone"), "other prefixes not heard");
+    s.prefix = "";
+    m.configure(s);
+    settle(m);
+    CHECK(m.zone_filter() == "copernitherm/+/zone" && g_last->subs.back() == "copernitherm/+/zone", "automatic prefix: copernitherm/+/zone");
+    s.prefix = "/";
+    m.configure(s);
+    settle(m);
+    CHECK(m.zone_filter() == "+/zone" && m.is_zone_topic("test1/zone") && !m.is_zone_topic("home/test1/zone"), "no prefix");
+    s.prefix = "home/floor1";
+    m.configure(s);
+    settle(m);
+    g_pub.clear();
+    g_ret.clear();
+    m.publish_topic("home/floor1/abc/zone", "{}", false);
+    flush_tx(m);
+    CHECK(g_pub.size() == 1 && g_pub[0].first == "home/floor1/abc/zone" && g_ret[0] == 0, "zone message: not retained");
+    s.enabled = false;
+    m.configure(s);
+    settle(m);
+    std::vector<std::pair<std::string, std::string>> kv;
+    CHECK(parse_bulk_json("{\"demand\":\"ON\",\"output\":42.5,\"temperature\":null,\"ok\":true}", kv) && kv.size() == 3 &&
+              kv[0].second == "ON" && kv[1].second == "42.5" && kv[2].second == "true", "JSON object (null left out)");
+    CHECK(!parse_bulk_json("hello", kv) && !parse_bulk_json("{\"a\":", kv), "not JSON");
+  }
+
+  printf("10) helpers\n");
   CHECK(topic_matches("a/+/c", "a/b/c") && !topic_matches("a/+/c", "a/b/d") && topic_matches("a/#", "a/b/c"), "wildcards");
   CHECK(topic_matches("a/#", "a"), "# matches parent");
   float f;

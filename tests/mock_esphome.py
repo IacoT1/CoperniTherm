@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mock of the ESPHome web_server v3 API (index, /0.js, /0.css, /events SSE,
 REST POST endpoints) driven by the entity list of the thermostat YAML."""
+import hashlib
 import json
 import queue
 import re
@@ -56,12 +57,12 @@ ent("text_sensor", "Active sensor", "ENV III")
 ent("text_sensor", "Pressure source", "ENV III, absolute")
 ent("text_sensor", "Autotune status", "Idle")
 ent("text_sensor", "MQTT status", "Connected to 192.168.1.10:1883")
-ent("text_sensor", "MQTT active prefix", "thermostat/smart-thermostat-a1b2c3")
+ent("text_sensor", "MQTT active prefix", "copernitherm/smart-thermostat-a1b2c3")
 ent("text_sensor", "IP address", "192.168.1.57")
 ent("text_sensor", "WiFi SSID", "HomeNet")
 ent("text_sensor", "MAC address", "DC:DA:0C:A1:B2:C3")
 ent("text_sensor", "ESPHome version", "2026.10.2")
-ent("text_sensor", "Firmware version", "1.13.5")
+ent("text_sensor", "Firmware version", "1.14.0")
 ent("switch", "Thermostat", True)
 ent("switch", "MQTT enabled", True)
 ent("switch", "MQTT verify hostname", True)
@@ -98,7 +99,7 @@ sel("Control profile", "Custom", ["Heat pump", "Boiler", "Custom"])
 sel("Output", "Relay + MQTT", ["Relay", "MQTT", "Relay + MQTT", "OpenTherm"])
 sel("Temperature source", "ENV III (SHT30 + QMP6988)", ["ENV III (SHT30 + QMP6988)", "MQTT (JSON)", "Ecowitt"])
 sel("Ecowitt sensor", "Gateway (tempinf)", ["Gateway (tempinf)"] + [f"External CH{i} (temp{i}f)" for i in range(1, 9)]
-    + ["Outdoor array (tempf)"])
+    + ["Outdoor array (tempf)"] + [f"WN34 CH{i} (tf_ch{i})" for i in range(1, 9)])
 sel("Ecowitt pressure type", "Relative (baromrelin)", ["Relative (baromrelin)", "Absolute (baromabsin)"])
 sel("Autotune rule", "Tyreus-Luyben", ["Ziegler-Nichols", "Tyreus-Luyben", "No overshoot"])
 sel("MQTT security", "None", ["None", "TLS (CA bundle)", "TLS (custom CA)", "TLS (insecure)"])
@@ -108,6 +109,7 @@ txt("MQTT username", "thermo")
 txt("MQTT password", "********", "password", 64)
 txt("MQTT client ID", "")
 txt("MQTT topic prefix", "")
+txt("MQTT topic name", "")
 txt("MQTT sensor topic", "home/living/sensor", ml=128)
 txt("Ecowitt topic", "ecowitt/gw3000", ml=128)
 sel("Setpoint mode", "Manual", ["Manual", "Schedule"])
@@ -167,6 +169,16 @@ txt("MQTT server password", "", "password", 64)
 ent("text_sensor", "MQTT server status", "Running on port 1883 - 4 of 16 clients")
 ent("text_sensor", "MQTT server clients", "smart-thermostat-a1b2c3 (local), GW3000A (192.168.1.40), "
     "thermostat-shelly1g3-d74480 (192.168.1.61), thermostat-shelly1g3-df832c (192.168.1.62)")
+ent("switch", "Heat request to boiler", False)
+txt("Zone name", "", ml=32)
+ent("switch", "Zone control", False)
+ent("switch", "Own room is a zone", True)
+num("Valve opening time", 180, 0, 600, 10, "s")
+ent("text_sensor", "Zone control status", "Off")
+ent("text_sensor", "Zones", "")
+txt("Web username", "", ml=64)
+txt("Web password", "********", "password", 64)
+ent("text_sensor", "Web login", "Off")
 if DEVICE == "shelly":
     # optional ENV III (Grove of the OpenTherm adapter v2.0): entities present, no sensor connected
     for k in ("sensor/sht3x_temperature", "sensor/sht3x_humidity", "sensor/qmp6988_pressure"):
@@ -229,8 +241,37 @@ def update(key, value):
     broadcast("state", json.dumps(state_json(E[key], False)))
 
 
+LOGIN = {"user": "", "pw": ""}  # login of the web UI (empty password = none)
+
+
+def md5(s):
+    return hashlib.md5(s.encode()).hexdigest()
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    # the same Digest check as the ESPHome web server (web_server_idf.cpp)
+    def authorized(self):
+        if not LOGIN["pw"] or self.path.startswith("/_"):
+            return True
+        hdr = self.headers.get("Authorization") or ""
+        p = {k: a or b for k, a, b in re.findall(r'(\w+)=(?:"([^"]*)"|([^,\s]*))', hdr[7:])} if hdr.startswith("Digest ") else {}
+        user = LOGIN["user"] or "admin"
+        ha1 = md5(f"{user}:{p.get('realm', '')}:{LOGIN['pw']}")
+        ha2 = md5(f"{self.command}:{p.get('uri', '')}")
+        if p.get("username") == user and p.get("response") == md5(
+                ":".join([ha1, p.get("nonce", ""), p.get("nc", ""), p.get("cnonce", ""), p.get("qop", ""), ha2])):
+            return True
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", f'Digest realm="Login Required", qop="auth", nonce="{os.urandom(16).hex()}", '
+                                             f'opaque="{os.urandom(16).hex()}"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
 
     def log_message(self, *a):
         pass
@@ -244,6 +285,8 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        if not self.authorized():
+            return None
         p = urllib.parse.urlparse(self.path).path
         if p == "/":
             return self._send(200, "text/html", INDEX)
@@ -284,6 +327,8 @@ class H(BaseHTTPRequestHandler):
         return self._send(404, "text/plain", "not found")
 
     def do_POST(self):
+        if not self.authorized():
+            return None
         u = urllib.parse.urlparse(self.path)
         params = dict(urllib.parse.parse_qsl(u.query, keep_blank_values=True))
         n = int(self.headers.get("Content-Length") or 0)
@@ -317,6 +362,9 @@ class H(BaseHTTPRequestHandler):
         elif dom == "select":
             update(key, params["option"])
         elif dom == "text":
+            if key in ("text/web_username", "text/web_password"):
+                LOGIN["user" if key == "text/web_username" else "pw"] = params["value"]
+                update("text_sensor/web_login", f"On, username {LOGIN['user'] or 'admin'}" if LOGIN["pw"] else "Off")
             update(key, "********" if E[key].get("mode") == "password" else params["value"])
         elif dom == "switch":
             update(key, action == "turn_on" if action != "toggle" else not E[key]["value"])

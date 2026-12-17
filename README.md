@@ -25,11 +25,12 @@ Developed with AI (Claude).
 
 ## Features
 
-- **Web UI** built into the firmware: *Home*, *Schedule* and *Settings* pages, live log, firmware update.
+- **Web UI** built into the firmware: *Home*, *Schedule* and *Settings* pages, live log, firmware update, optional login.
 - **Temperature** from the ENV III, from MQTT (JSON) or from an Ecowitt gateway, with automatic fallback to the local sensor.
 - **Control**: hysteresis or **PID** with auto-tune, heating or cooling, three **control profiles** (heat pump, boiler, custom).
 - **Outputs**: relay (also inverted, for normally open zone valves), MQTT, or **OpenTherm** for modulating boilers.
 - **Weekly schedule**, one setpoint for every hour.
+- **Zone control**: one thermostat per room, and the boiler runs only while at least one room asks for heat.
 - **Built-in MQTT server** for houses without a broker (multi-zone).
 - **Home Assistant** through the native ESPHome API; **settings backup** to a file.
 - **Fail-safe**: relay OFF with any sensor fault, and on overheating on the Shelly.
@@ -55,11 +56,12 @@ The OpenTherm output has been tested only against a boiler simulator so far. If 
 | Page | Content |
 |---|---|
 | [Try it with your boiler](docs/en/try-your-boiler.md) | an OpenTherm test in a few steps, and the report |
-| [Installation and setup](docs/en/install.md) | wiring, building, first flash, WiFi, Home Assistant, backup, factory defaults |
+| [Installation and setup](docs/en/install.md) | wiring, building, first flash, WiFi, web login, Home Assistant, backup, factory defaults |
 | [Features](docs/en/features.md) | every feature in detail |
 | [Hardware](docs/en/hardware.md) | Shelly 1 Gen3 and Gen4, ENV III on the Shelly, LEDs, power consumption, flash wear |
 | [Temperature sources](docs/en/sensors.md) | atmospheric pressure, Ecowitt |
 | [Control](docs/en/control.md) | weekly schedule, control logic, control profiles, inverted relay |
+| [Zone control](docs/en/zones.md) | one thermostat per room and one boiler |
 | [OpenTherm](docs/en/opentherm.md) | adapter, operation, readings, boiler simulator |
 | [Boiler compatibility](docs/en/boilers.md) | compatibility options, boilers reported by OTGateway users |
 | [MQTT](docs/en/mqtt.md) | topics and commands, built-in MQTT server |

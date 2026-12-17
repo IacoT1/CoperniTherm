@@ -2,7 +2,7 @@
 
 [← CoperniTherm](../../README.md) · **English** · [Italiano](../it/troubleshooting.md)
 
-- **`the ESP-IDF 'mqtt' component is not part of this build`**: the ESPHome version excludes the MQTT component of ESP-IDF and `__init__.py` could not enable it again. Add the managed component `espressif/mqtt` under `esp32: framework:` (with the `components:` syntax of your ESPHome version) and report the version used.
+- **`the ESP-IDF 'mqtt' component is not part of this build`**: from ESPHome 2026.12 (ESP-IDF 6) the MQTT client is a separate component, which CoperniTherm adds by itself from version 1.14.0: update the whole folder, `components/tstat` included. If it still happens, report the ESPHome version.
 - **ENV III not found**: check wiring and pins (on the Shelly: adapter v2.0 fully inserted, Grove cable plugged in); the `i2c` scan at start-up must show 0x44 (SHT30) and 0x70 (QMP6988).
 - **Shelly: does not start with the ENV III connected, or the log shows `clear bus failed` / `reset hardware failed`**: check first that the adapter header makes firm contact in the Shelly socket. A spread socket gives intermittent contact on the I²C lines and on the boot pin (header pin 6): see [ENV III on the Shelly](hardware.md#env-iii-on-the-shelly-adapter-v20).
 - **Ecowitt: no data**: check with MQTT Explorer the exact topic and that the payload contains the chosen channel (e.g. `temp1f` for CH1). The log shows `Ecowitt data on '…' has no value for sensor '…'` if the channel is missing.
@@ -13,3 +13,6 @@
 - **MQTT server "Error: cannot listen on port …"**: the port is already used (80 by the web UI, 8080 by the Ecowitt receiver): choose another one. The server retries by itself every 30 s.
 - **The thermostat with the server does not connect to itself**: *MQTT enabled* must be on and the broker address empty (or `127.0.0.1`); with user and password set in the server and a different user in *MQTT broker*, the one of *MQTT broker* is used.
 - **MQTT "Error: broker refused connection"**: credentials or permissions on the broker. **"TLS certificate verification failed"**: try *TLS (CA bundle)* or switch off *Verify hostname* if you use an IP address.
+- **Zones: a room does not appear in the list**: on the room thermostat *Heat request to boiler* must be on and *MQTT status* connected, to the same broker as the thermostat of the boiler; the *Topic prefix* must be the same on both. The *Zones* card of each one shows the topic it sends on or hears: see [Topics](zones.md#topics).
+- **Zones: a room asks for heat but the boiler does not start**: the thermostat of the boiler must be switched on (*Thermostat*) and in the same mode (heating / cooling); the status *Waiting for the zone valves* lasts for the *Valve opening time*. With the PID in the rooms see the [advice](zones.md#advice) on cycle and minimum on time.
+- **Forgotten web login**: factory reset by holding the button on the device for 5 s.

@@ -71,6 +71,10 @@ namespace wifi {
 class WiFiComponent { public: bool is_connected(); };
 extern WiFiComponent *global_wifi_component;
 }
+namespace web_server_base {
+class WebServerBase { public: void set_auth_username(const char *u); void set_auth_password(const char *p); };
+extern WebServerBase *global_web_server_base;
+}
 namespace sht3xd { class SHT3XDComponent {}; }
 namespace opentherm {
 struct OpenthermData { uint8_t type; uint8_t id; uint8_t valueHB; uint8_t valueLB; };

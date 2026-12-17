@@ -5,12 +5,13 @@
 Every feature in detail.
 
 - **Modern web UI** built into the firmware (nothing loaded from the internet): *Home* page with temperature, humidity, atmospheric pressure, dial and setpoint in 0.1 °C steps; *Schedule* page with the weekly program; *Settings* page with every parameter, live log, factory reset and **firmware update**.
+- **Web login** (optional): username and password for the web UI, its commands and the firmware upload, set from the web UI; see [Web login](install.md#web-login).
 - **Open hotspot + captive portal** for the WiFi setup; the hotspot switches itself off as soon as the connection succeeds.
 - **Factory reset** from the web UI (with confirmation) or by holding the **physical button** for 5 s: erases everything (WiFi included) and restarts in hotspot mode.
 - **Temperature source**, three choices:
   - **ENV III (SHT30 + QMP6988)** on I²C (on the Shelly only through the [OpenTherm adapter v2.0](hardware.md#env-iii-on-the-shelly-adapter-v20));
   - **MQTT (JSON)**: a topic with `{"temperature": .., "humidity": .., "pressure": ..}` (humidity and pressure optional);
-  - **Ecowitt**: the data of an Ecowitt gateway, sent **directly to the thermostat over HTTP** (no broker needed) or through MQTT, with a choice of the temperature sensor (gateway, external CH1…CH8, outdoor array) and of the pressure (relative or absolute), see [Ecowitt](sensors.md#ecowitt).
+  - **Ecowitt**: the data of an Ecowitt gateway, sent **directly to the thermostat over HTTP** (no broker needed) or through MQTT, with a choice of the temperature sensor (gateway, external CH1…CH8, outdoor array, WN34 temperature probes CH1…CH8) and of the pressure (relative or absolute), see [Ecowitt](sensors.md#ecowitt).
 
   With a remote source, if no data arrives within the timeout (default 120 s) the thermostat switches **automatically** to the ENV III and goes back to the remote source when the data resumes; without a local sensor (a Shelly without the ENV III) the relay goes OFF. Humidity and pressure follow the active source; if the remote message does not contain them, the ENV III values are used. Separate calibration offsets for the local and the remote sensor (MQTT and Ecowitt share the same).
 - **Sea-level pressure** (optional): with the *Altitude* set, the absolute pressure of the QMP6988 and/or the one received over MQTT can be reduced to sea level, with two separate switches (*Settings → Temperature source → Atmospheric pressure*).
@@ -21,6 +22,7 @@ Every feature in detail.
 - **Heating or cooling**, selectable.
 - **Fail-safe**: with any fault of the temperature sensors the relay is forced OFF (the pressure is only informative). On the Shelly, also on internal overheating (NTC on the Gen3, chip temperature on the Gen4).
 - **MQTT on custom topics**, with broker, port, credentials, TLS and prefix configurable **at runtime** from the web UI.
+- **Zone control**: one thermostat per room, each with its valve and its schedule; the thermostat wired to the boiler switches it on only while at least one room asks for heat, after its valve has opened, and with OpenTherm sets the flow temperature for the most demanding room; see [Zone control](zones.md).
 - **Built-in MQTT server** for houses without a broker: switched on on **one** thermostat, it accepts the Ecowitt gateway and the other thermostats (up to 16 clients), so a multi-zone system works without a Raspberry Pi; see [Built-in MQTT server](mqtt.md#built-in-mqtt-server-multi-zone).
 - **Inverted relay** (*Relay inverted*): the contact opens instead of closing on demand, for normally open zone valves; see [Inverted relay](control.md#inverted-relay).
 - **Settings backup** to a JSON file and restore from the web UI, weekly schedule and the three control profiles included; also to copy the configuration to a new thermostat. See [Settings backup](install.md#settings-backup).

@@ -380,3 +380,13 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .controls-card { grid-template-columns: minmax(0, 1fr); }
 .controls-card .row > div:first-child { flex: 1 1 auto; min-width: 0; }
 .field.clients .readout{white-space:pre-line;text-align:left}
+/* zones */
+.zones{width:100%;margin-top:6px}
+.zone{display:grid;grid-template-columns:10px minmax(0,1.4fr) 108px minmax(0,1.2fr) 60px;gap:4px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px;font-variant-numeric:tabular-nums}
+.zone:first-child{border-top:0}
+.zone .zn{font-weight:600;overflow-wrap:anywhere}
+.zone .zt{white-space:nowrap;text-align:right}
+.zone .zs,.zone .za,.zones .empty{color:var(--muted)}
+.zone .za{text-align:right;white-space:nowrap}
+.zone.on .zs{color:var(--fg)}
+@media (max-width:560px){.zone{grid-template-columns:10px minmax(0,1fr) auto}.zone .zs{grid-column:2}.zone .za{grid-column:3}}

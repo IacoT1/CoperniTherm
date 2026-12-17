@@ -34,7 +34,7 @@ I collegamenti sono **incrociati**: OUT dell'adattatore all'ingresso del termost
 4. I *Minimum on / off time* del profilo valgono anche qui, sull'abilitazione del riscaldamento; il *PID cycle time* non si usa.
 5. **Auto-tune**: la prova a relè accende la caldaia alla mandata massima e la spegne, poi calcola Kp / Ki / Kd. I parametri dipendono dall'intervallo minimo–massimo: se lo si cambia di molto, conviene ripetere l'auto-tune.
 6. **Acqua calda sanitaria**: resta gestita dalla caldaia con le sue impostazioni (il termostato la lascia sempre abilitata).
-7. Il relè resta aperto e il topic `<prefix>/relay` resta `OFF`; *Output active* e `demand` indicano la richiesta di calore.
+7. Il relè resta aperto e il topic `<base>/relay` resta `OFF`; *Output active* e `demand` indicano la richiesta di calore.
 
 Senza adattatore, o con un'altra uscita, il componente continua a interrogare la linea senza ricevere risposta: nessun effetto sul resto del termostato, e il log del componente è limitato agli errori (`logs: opentherm: ERROR`). Una lettura che la caldaia non supporta (risposta *Unknown-DataId* o *Data-Invalid*, oppure una mandata di 0 °C) non viene pubblicata, quindi il suo campo resta vuoto invece di mostrare un valore senza senso; una lettura a cui la caldaia non risponde affatto viene esclusa dopo qualche tentativo, così non può fermare gli altri messaggi (vedi [Compatibilità delle caldaie](boilers.md#compatibilità-delle-caldaie)). Se la caldaia non risponde per 30 s, mandata, ritorno, modulazione, fiamma e guasto diventano sconosciuti (vuoti nella WebUI, `unknown` in Home Assistant, `null` su MQTT) finché non risponde di nuovo, così i valori vecchi non vengono mai mostrati come attuali.
 
@@ -56,7 +56,7 @@ Senza adattatore, o con un'altra uscita, il componente continua a interrogare la
 
 La Home mostra la mandata nel riquadro *Output* (`OpenTherm · flow 44.5 °C · flame on`) e un avviso se la caldaia non risponde o segnala un guasto; con un guasto della caldaia il LED della Shelly lampeggia veloce.
 
-MQTT: in `<prefix>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; gli stessi su `<prefix>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}` e le opzioni di compatibilità qui sotto (`{"ot_immergas_fix":true}`, …).
+MQTT: in `<base>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; gli stessi su `<base>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}` e le opzioni di compatibilità qui sotto (`{"ot_immergas_fix":true}`, …).
 
 ## Simulatore di caldaia OpenTherm (banco di prova)
 

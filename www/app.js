@@ -34,6 +34,9 @@
     srvOn: 'switch/mqtt_server', srvPort: 'number/mqtt_server_port', srvUser: 'text/mqtt_server_username',
     srvPass: 'text/mqtt_server_password', srvStatus: 'text_sensor/mqtt_server_status', srvClients: 'text_sensor/mqtt_server_clients',
     relayInv: 'switch/relay_inverted',
+    zReq: 'switch/heat_request_to_boiler', zName: 'text/zone_name', zCtl: 'switch/zone_control', zOwn: 'switch/own_room_is_a_zone',
+    zValve: 'number/valve_opening_time', zStatus: 'text_sensor/zone_control_status', zList: 'text_sensor/zones',
+    webUser: 'text/web_username', webPass: 'text/web_password', webLogin: 'text_sensor/web_login',
     otSet: 'sensor/flow_setpoint', otTemp: 'sensor/boiler_flow_temperature', otRet: 'sensor/boiler_return_temperature',
     otMod: 'sensor/boiler_modulation', otFlame: 'binary_sensor/boiler_flame', otCh: 'binary_sensor/boiler_heating',
     otDhw: 'binary_sensor/boiler_hot_water', otFault: 'binary_sensor/boiler_fault', otStatus: 'text_sensor/opentherm_status',
@@ -61,7 +64,7 @@
     profile: 'select/control_profile', output: 'select/output',
     rule: 'select/autotune_rule', security: 'select/mqtt_security',
     broker: 'text/mqtt_broker', user: 'text/mqtt_username', pass: 'text/mqtt_password',
-    clientId: 'text/mqtt_client_id', prefix: 'text/mqtt_topic_prefix', sensTopic: 'text/mqtt_sensor_topic',
+    clientId: 'text/mqtt_client_id', prefix: 'text/mqtt_topic_prefix', topicName: 'text/mqtt_topic_name', sensTopic: 'text/mqtt_sensor_topic',
     restart: 'button/restart', factory: 'button/factory_reset',
     tuneStart: 'button/pid_autotune_start', tuneStop: 'button/pid_autotune_stop', mqReconnect: 'button/mqtt_reconnect'
   };
@@ -75,7 +78,7 @@
   fb(K.minOn, 0, 1800, 10, 's'); fb(K.minOff, 0, 1800, 10, 's'); fb(K.mqTimeout, 30, 3600, 10, 's');
   fb(K.shtTOff, -10, 10, 0.1, DEG + 'C'); fb(K.shtHOff, -30, 30, 0.1, '%');
   fb(K.mqTOff, -10, 10, 0.1, DEG + 'C'); fb(K.mqHOff, -30, 30, 0.1, '%');
-  fb(K.mqPort, 1, 65535, 1, ''); fb(K.tuneRise, 1, 24, 1, 'h'); fb(K.tuneFall, 1, 24, 1, 'h'); fb(K.tuneCyc, 1, 5, 1, ''); fb(K.mqInterval, 5, 3600, 5, 's'); fb(K.ecoHttpPort, 1, 65535, 1, ''); fb(K.srvPort, 1, 65535, 1, ''); fb(K.flowMin, 10, 80, 1, DEG + 'C'); fb(K.flowMax, 20, 90, 1, DEG + 'C');
+  fb(K.mqPort, 1, 65535, 1, ''); fb(K.tuneRise, 1, 24, 1, 'h'); fb(K.tuneFall, 1, 24, 1, 'h'); fb(K.tuneCyc, 1, 5, 1, ''); fb(K.mqInterval, 5, 3600, 5, 's'); fb(K.ecoHttpPort, 1, 65535, 1, ''); fb(K.srvPort, 1, 65535, 1, ''); fb(K.zValve, 0, 600, 10, 's'); fb(K.flowMin, 10, 80, 1, DEG + 'C'); fb(K.flowMax, 20, 90, 1, DEG + 'C');
   fb(K.otMember, 0, 255, 1, ''); fb(K.otFlags, 0, 255, 1, ''); fb(K.otMaxMod, 0, 100, 1, '%');
   var FB_OPTIONS = {};
   FB_OPTIONS[K.mode] = ['Heating', 'Cooling'];
@@ -90,7 +93,8 @@
   FB_OPTIONS[K.source] = ['ENV III (SHT30 + QMP6988)', 'MQTT (JSON)', 'Ecowitt'];
   FB_OPTIONS[K.ecoSensor] = ['Gateway (tempinf)', 'External CH1 (temp1f)', 'External CH2 (temp2f)', 'External CH3 (temp3f)',
     'External CH4 (temp4f)', 'External CH5 (temp5f)', 'External CH6 (temp6f)', 'External CH7 (temp7f)',
-    'External CH8 (temp8f)', 'Outdoor array (tempf)'];
+    'External CH8 (temp8f)', 'Outdoor array (tempf)', 'WN34 CH1 (tf_ch1)', 'WN34 CH2 (tf_ch2)', 'WN34 CH3 (tf_ch3)',
+    'WN34 CH4 (tf_ch4)', 'WN34 CH5 (tf_ch5)', 'WN34 CH6 (tf_ch6)', 'WN34 CH7 (tf_ch7)', 'WN34 CH8 (tf_ch8)'];
   FB_OPTIONS[K.ecoPres] = ['Relative (baromrelin)', 'Absolute (baromabsin)'];
   FB_OPTIONS[K.swMode] = ['Disabled', 'On/off switch', 'Push button (toggle)'];
   FB_OPTIONS[K.rule] = ['Ziegler-Nichols', 'Tyreus-Luyben', 'No overshoot'];
@@ -390,7 +394,7 @@
     var t = toggle(key, label, function (b) { return saving(st, setSwitch(key, b)); });
     return field(label, help, [st, t]);
   }
-  function textField(key, label, help, placeholder) {
+  function textField(key, label, help, placeholder, check) {
     var inp = h('input', { class: 'inp txt', type: 'text', placeholder: placeholder || '', spellcheck: 'false',
       autocapitalize: 'off', autocomplete: 'off', 'aria-label': label });
     var st = stateIcon(), editing = false;
@@ -401,24 +405,31 @@
     inp.addEventListener('focus', function () { editing = true; });
     inp.addEventListener('blur', function () { editing = false; setTimeout(refresh, 50); });
     inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') inp.blur(); });
-    inp.addEventListener('change', function () { saving(st, setText(key, inp.value.trim())).catch(refresh); });
+    inp.addEventListener('change', function () {
+      var bad = check && check(inp.value.trim());
+      if (bad) { toast(bad, 'err'); return; }   // the field goes back to the stored value on blur
+      saving(st, setText(key, inp.value.trim())).catch(refresh);
+    });
     watch([key], refresh);
     return field(label, help, [inp, st], true);
   }
-  function passwordField(key, label, help) {
+  function passwordField(key, label, help, opt) {
+    opt = opt || {};
     var inp = h('input', { class: 'inp txt', type: 'password', placeholder: 'leave empty to keep',
       autocomplete: 'new-password', 'aria-label': label });
     var st = stateIcon();
     var clr = h('button', { class: 'btn', title: 'Clear password', html: svg('trash'), onclick: function () {
-      confirmModal('Clear password', 'Remove the stored MQTT password?', 'Clear', true).then(function (ok) {
-        if (ok) saving(st, setText(key, ''));
+      confirmModal('Clear password', opt.clearText || 'Remove the stored MQTT password?', 'Clear', true).then(function (ok) {
+        if (ok) saving(st, setText(key, '')).then(function () { if (opt.saved) opt.saved(false); });
       });
     } });
     inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') inp.blur(); });
     inp.addEventListener('change', function () {
       if (!inp.value) return;
       var v = inp.value; inp.value = '';
-      saving(st, setText(key, v));
+      var bad = opt.check && opt.check(v);
+      if (bad) { toast(bad, 'err'); return; }
+      saving(st, setText(key, v)).then(function () { if (opt.saved) opt.saved(true); });
     });
     return field(label, help, [inp, clr, st], true);
   }
@@ -496,6 +507,16 @@
   watch([K.sp], function () {
     if (spPending != null && Math.abs(num(K.sp) - spPending) < 0.05) { spPending = null; }
   });
+
+  // zone control: list of the zones, as sent by the firmware (tstat::Zones::list)
+  function zoneCtl() { return bool(K.zCtl) === true; }
+  function ownRoom() { return !zoneCtl() || bool(K.zOwn) !== false; }
+  function parseZones() {
+    return (str(K.zList) || '').split(';').filter(Boolean).map(function (z) {
+      var p = z.split('|');
+      return { name: p[0], state: p[1], out: parseFloat(p[2]), temp: parseFloat(p[3]), sp: parseFloat(p[4]), age: parseInt(p[5], 10) };
+    });
+  }
 
   // controller output (heating / cooling requested), whichever output the profile uses
   function outOn() { var o = bool(K.outActive); return o === undefined ? bool(K.relay) : o; }
@@ -640,6 +661,7 @@
     if (s.indexOf('fault') >= 0 || s.indexOf('overheat') >= 0) return ['fault', 'alert'];
     if (s.indexOf('autotun') >= 0) return ['autotune', 'tune'];
     if (s === 'off') return ['', 'power'];
+    if (s.indexOf('waiting for the zone') === 0) return ['', 'clock'];
     return ['', 'idle'];
   }
 
@@ -649,7 +671,7 @@
     var banners = h('div', { class: 'banners' });
     page.appendChild(banners);
     watch([K.fault, K.active, K.status, K.tune, K.mqStatus, K.mqEnabled, K.enabled, K.overheat, K.devT, K.shtT, K.source, K.srvOn, K.srvStatus,
-      K.output, K.otStatus, K.otFault, K.otNotice, K.mode, '_conn'], function () {
+      K.output, K.otStatus, K.otFault, K.otNotice, K.mode, K.zCtl, K.zOwn, K.zList, '_conn'], function () {
       banners.innerHTML = '';
       function b(kind, icon, title, text) {
         banners.appendChild(h('div', { class: 'banner ' + kind, html: svg(icon) }, h('div', null, h('b', { text: title }), text)));
@@ -660,7 +682,9 @@
         b('fault', 'thermo', 'Overheat protection', 'The internal temperature of the device is ' + (isNaN(dt) ? 'too high' : dt.toFixed(1) + ' ' + DEG + 'C') +
           ': the relay is kept OFF until it has cooled down.');
       }
-      if (bool(K.fault)) b('fault', 'alert', 'No temperature data', envOn()
+      if (bool(K.fault) && zoneCtl()) b('warn', 'alert', 'No temperature data for the own room',
+        'The zones go on, the own room is not counted. If this thermostat has no sensor, switch off \u201cOwn room is a zone\u201d in Settings.');
+      else if (bool(K.fault)) b('fault', 'alert', 'No temperature data', envOn()
         ? 'Neither the selected source nor the local ENV III sensor is delivering data. The relay is kept OFF for safety.'
         : 'The selected MQTT / Ecowitt source is not delivering data. The relay is kept OFF for safety.');
       if ((str(K.active) || '').indexOf('fallback') >= 0) b('warn', 'sensor', 'Remote sensor timeout', 'No MQTT / Ecowitt data received in time: using the local ENV III sensor until the remote data comes back.');
@@ -669,6 +693,13 @@
       if (bool(K.mqEnabled) && ms.indexOf('Error') === 0) b('warn', 'net', 'MQTT problem', ms);
       var ss = str(K.srvStatus) || '';
       if (bool(K.srvOn) && ss.indexOf('Error') === 0) b('warn', 'net', 'MQTT server problem', ss);
+      if (zoneCtl() && bool(K.enabled) === false) b('warn', 'power', 'Thermostat off: no heat for the zones',
+        'This thermostat drives the boiler for every zone: while it is off, the boiler stays off.');
+      if (zoneCtl() && !ownRoom() && bool(K.enabled)) b('info', 'home', 'Boiler thermostat',
+        'It follows the requests of the zones: the setpoint and the schedule of this page have no effect (its own room is not a zone).');
+      var lost = zoneCtl() ? parseZones().filter(function (z) { return z.state === 'lost'; }) : [];
+      if (lost.length) b('warn', 'net', 'Zones without data', lost.map(function (z) { return z.name; }).join(', ') +
+        ': no message for more than 2 minutes. Their requests are not counted.');
       if (isOt() && str(K.otStatus) === 'No response from the boiler') b('warn', 'flame', 'OpenTherm: no response',
         'The boiler does not answer on the OpenTherm line: check the adapter and its two wires to the boiler.');
       if (isOt() && bool(K.otFault) && !otSilent()) b('fault', 'flame', 'Boiler fault', 'The boiler reports a fault: see its display.');
@@ -781,6 +812,12 @@
         sub.textContent = 'selected: ' + (k === 'ecowitt' ? 'Ecowitt' + (es ? ' \u00b7 ' + es : '') :
           (k === 'mqtt' ? 'MQTT JSON' : (k === 'env' ? 'ENV III' : '--')));
       }),
+      onlyIf(tile('home', 'Zones', [K.zList, K.zStatus, K.zCtl], function (v, sub) {
+        var z = parseZones(), n = z.filter(function (x) { return x.state === 'on'; }).length;
+        v.textContent = n + ' / ' + z.length;
+        v.classList.toggle('on', n > 0);
+        sub.textContent = str(K.zStatus) || '';
+      }), [K.zCtl], zoneCtl),
       tile('tune', 'Control', [K.algo, K.pidOut, K.hyst, K.profile], function (v, sub) {
         var a = str(K.algo) || '--'; v.textContent = a;
         var u = num(K.pidOut), p = str(K.profile);
@@ -1074,7 +1111,8 @@
       h('div', { class: 'sub-title', text: 'Ecowitt gateway' }),
       h('div', { class: 'fields' },
         selectField(K.ecoSensor, 'Ecowitt temperature sensor', '<b>Gateway</b>: sensor built into the gateway (tempinf / humidityin). ' +
-          '<b>CH1\u2026CH8</b>: external WN31 / WH31 sensors (temp1f\u2026temp8f). <b>Outdoor array</b>: weather station (tempf).'),
+          '<b>CH1\u2026CH8</b>: external WN31 / WH31 sensors (temp1f\u2026temp8f). <b>Outdoor array</b>: weather station (tempf). ' +
+          '<b>WN34</b>: temperature-only probes (tf_ch1\u2026tf_ch8), for example on the flow pipe or in a storage tank.'),
         selectField(K.ecoPres, 'Ecowitt pressure', '<b>Relative</b>: sea-level value as calibrated in the gateway (baromrelin). ' +
           '<b>Absolute</b>: station pressure (baromabsin).')),
       onlyIf(h('div', null,
@@ -1136,11 +1174,14 @@
       selectField(K.security, 'Security', '<b>CA bundle</b>: brokers with a certificate from a public CA. <b>Custom CA</b>: certificate compiled into the firmware (tstat_mqtt_ca.h). <b>Insecure</b>: encrypted, server not verified.'),
       switchField(K.mqVerify, 'Verify hostname', 'Check that the broker certificate matches the address (TLS only).'),
       textField(K.clientId, 'Client ID', 'Empty = device name.', 'automatic'),
-      textField(K.prefix, 'Topic prefix', 'Root of all custom topics. Empty = <code>thermostat/&lt;device name&gt;</code>.', 'automatic'),
-      numberField(K.mqInterval, 'Publish interval', 'Periodic publication of <code>&lt;prefix&gt;/state</code>. The single topics ' +
+      textField(K.prefix, 'Topic prefix', 'Root of the topics, with one or more levels: the same on all the thermostats of one heating system. ' +
+        'Empty = <code>copernitherm</code>.', 'copernitherm'),
+      textField(K.topicName, 'Topic name', 'This thermostat, after the prefix. Empty = device name.', 'automatic'),
+      numberField(K.mqInterval, 'Publish interval', 'Periodic publication of <code>/state</code>. The single topics ' +
         '(<code>/relay</code>, <code>/temperature</code>, \u2026) are published once per change, and all of them again at every connection.'),
       onlyIf(switchField(K.mqRetain, 'Retained messages', '<b>On</b>: state, config and status topics carry the retain flag (the broker keeps the last value for new subscribers). ' +
-        '<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained.'), K.mqRetain),
+        '<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained. ' +
+        'With the <b>MQTT server</b> of a thermostat and more than 4 thermostats, switch it off on all of them: its memory for retained messages is small.'), K.mqRetain),
       field('Status', null, [h('div', { class: 'readout' }, dotEl, ' ', stEl)])));
     c4.appendChild(h('div', { class: 'btns' }, button('Reconnect', 'restart', '', function () {
       press(K.mqReconnect).then(function () { toast('Reconnecting'); }, function (e) { toast(e.message, 'err'); });
@@ -1148,7 +1189,7 @@
     c4.appendChild(h('div', { class: 'sub-title', text: 'Topics' }));
     var topics = h('div', { class: 'topics' });
     watch([K.mqPrefix], function () {
-      var p = str(K.mqPrefix) || 'thermostat/<device>';
+      var p = str(K.mqPrefix) || 'copernitherm/<device>';
       topics.innerHTML = '';
       [['/status', '{"status":"online"|"offline"} (last will)'],
         ['/state', 'all live values'],
@@ -1214,6 +1255,59 @@
     c10.classList.add('span2');
     grid.appendChild(c4);
     grid.appendChild(onlyIf(c10, K.srvOn));
+
+    // ---- zones: one thermostat per room, one boiler
+    var c13 = card('home', 'Zones', 'One thermostat per room and one boiler. Each <b>room</b> thermostat opens its own zone valve and sends its ' +
+      'request of heat; the thermostat wired to the <b>boiler</b> switches it on while at least one room asks. ' +
+      'The messages travel on MQTT: all the thermostats must use the same broker, or the <b>MQTT server</b> of the one at the boiler, ' +
+      'and the same <b>Topic prefix</b> (it is so by default).');
+    var zTable = h('div', { class: 'zones' });
+    watch([K.zList, K.zCtl], function () {
+      zTable.innerHTML = '';
+      var z = parseZones();
+      if (!z.length) { zTable.appendChild(h('div', { class: 'empty', text: 'No zones yet: switch on \u201cHeat request to boiler\u201d on the thermostats of the rooms, and check that the topic prefix is the same.' })); return; }
+      var label = { on: 'asks for heat', off: 'satisfied', lost: 'no data', mode: 'other mode' };
+      z.forEach(function (r) {
+        var t = (isNaN(r.temp) ? '--' : r.temp.toFixed(1)) + ' / ' + (isNaN(r.sp) ? '--' : r.sp.toFixed(1)) + ' ' + DEG + 'C';
+        zTable.appendChild(h('div', { class: 'zone ' + r.state },
+          h('span', { class: 'dot ' + (r.state === 'on' ? 'on' : (r.state === 'lost' ? 'off' : '')) }),
+          h('span', { class: 'zn', text: r.name }),
+          h('span', { class: 'zt', text: t }),
+          h('span', { class: 'zs', text: (label[r.state] || r.state) + (r.state === 'on' && !isNaN(r.out) ? ' \u00b7 ' + r.out.toFixed(0) + ' %' : '') }),
+          h('span', { class: 'za', text: isNaN(r.age) ? '' : (r.age < 120 ? r.age + ' s' : fmtUptime(r.age)) })));
+      });
+    });
+    var zHow = field('Zones', 'Temperature / setpoint, request, time since the last message. A zone silent for 2 minutes is not counted; ' +
+      'without messages the boiler stays off.', [zTable]);
+    zHow.classList.add('stack');
+    var isCtl = function () { return has(K.zCtl) && zoneCtl(); };
+    function zPrefix() { return str(K.mqPrefix) || 'copernitherm/<device>'; }
+    var zTopic = readout([K.mqPrefix], 'Topic of this zone', function () { return zPrefix() + '/zone'; });
+    var zFilter = readout([K.mqPrefix], 'Topics of the zones', function () { return zPrefix().replace(/[^\/]*$/, '') + '+/zone'; });
+    zTopic.classList.add('stack', 'clients');
+    zFilter.classList.add('stack', 'clients');
+    var zStat = readout([K.zStatus], 'Zone status', function () { return str(K.zStatus); });
+    zStat.classList.add('stack', 'clients');
+    c13.appendChild(onlyIf(h('div', null,
+      h('div', { class: 'sub-title', text: 'This thermostat is in a room' }),
+      h('div', { class: 'fields' },
+        switchField(K.zReq, 'Heat request to boiler', 'Sends the request of this room (and its temperature) to the thermostat of the boiler, every 30 seconds and at every change.'),
+        textField(K.zName, 'Zone name', 'Shown in the list of the zones. Empty = device name.', 'Living room'),
+        zTopic)),
+      [K.zReq, K.zCtl], function () { return has(K.zReq) && !zoneCtl(); }));
+    c13.appendChild(h('div', { class: 'sub-title', text: 'This thermostat drives the boiler' }));
+    c13.appendChild(h('div', { class: 'fields' },
+      switchField(K.zCtl, 'Zone control', 'The output of this thermostat (relay, MQTT or OpenTherm) follows the requests of the zones. Only on the thermostat of the boiler.'),
+      onlyIf(switchField(K.zOwn, 'Own room is a zone', '<b>On</b>: its own room counts too, with its sensor and setpoint. <b>Off</b>: it only drives the boiler, and needs no sensor.'), [K.zOwn, K.zCtl], isCtl),
+      onlyIf(numberField(K.zValve, 'Valve opening time', 'The boiler starts only after a zone has been asking for this long, so that its valve is open. ' +
+        'Thermoelectric heads take about 3 minutes; 0 = no wait.'), [K.zValve, K.zCtl], isCtl),
+      onlyIf(zFilter, [K.mqPrefix, K.zCtl], isCtl),
+      onlyIf(zStat, [K.zStatus, K.zCtl], isCtl),
+      onlyIf(zHow, [K.zList, K.zCtl], isCtl),
+      onlyIf(h('div', { class: 'note warn', html: svg('alert') + '<span>MQTT is off: the messages of the zones cannot travel. Set up <b>MQTT broker</b> above.</span>' }),
+        [K.zReq, K.zCtl, K.mqEnabled], function () { return (zoneCtl() || bool(K.zReq) === true) && bool(K.mqEnabled) === false; })));
+    c13.classList.add('span2');
+    grid.appendChild(onlyIf(c13, K.zCtl));
 
     // ---- OpenTherm boiler
     var c11 = card('flame', 'OpenTherm boiler', 'Used when the <b>Output</b> of the active control profile is <b>OpenTherm</b>: ' +
@@ -1342,6 +1436,23 @@
       })));
     grid.appendChild(c5);
 
+    // ---- login of this web UI
+    var c14 = card('shield', 'Web login', 'Username and password for this web UI, its commands and the firmware upload. Without a password anybody on the network can use them. ' +
+      'The login does not encrypt the connection, and does not cover the MQTT server nor the Ecowitt HTTP receiver.');
+    function badUser(v) { return /^[\x20-\x7e]*$/.test(v) && !/["\\:,]/.test(v) ? '' : 'Username: only letters without accents, digits and common symbols (not " \\ : ,)'; }
+    function badPass(v) { return /^[\x20-\x7e]+$/.test(v) ? '' : 'Password: only letters without accents, digits and common symbols'; }
+    c14.appendChild(h('div', { class: 'fields' },
+      textField(K.webUser, 'Username', 'Empty = <b>admin</b>.', 'admin', badUser),
+      passwordField(K.webPass, 'Password', 'Write-only. Clear it to switch the login off. If you forget it: factory reset with the button on the device.', {
+        clearText: 'Remove the password? Anybody on the network will be able to use this web UI.', check: badPass,
+        saved: function (on) {
+          toast(on ? 'Login active: the browser now asks for username and password' : 'Login switched off');
+          if (on) setTimeout(function () { location.reload(); }, 2500);
+        }
+      }),
+      readout([K.webLogin], 'Status', function () { return str(K.webLogin); })));
+    grid.appendChild(onlyIf(c14, K.webPass));
+
     // ---- settings backup: every setting to a JSON file, and back. Keys are the
     // names of K (not entity ids) and selects are saved by position, so a backup
     // works across the English and Italian versions and from one thermostat to another.
@@ -1355,11 +1466,13 @@
     var BK_REGULAR = [K.spMax, K.sp].concat(SCHED, [K.spMode, K.ntp, K.tz, K.mode,
       K.source, K.mqTimeout, K.shtTOff, K.shtHOff, K.mqTOff, K.mqHOff, K.alt, K.slLocal, K.slMqtt, K.sensTopic,
       K.ecoTopic, K.ecoSensor, K.ecoPres, K.ecoHttpPort, K.ecoHttp,
-      K.broker, K.mqPort, K.user, K.security, K.mqVerify, K.clientId, K.prefix, K.mqInterval, K.mqRetain, K.mqEnabled,
-      K.srvPort, K.srvUser, K.srvOn, K.relayInv, K.flowMin, K.flowMax, K.otDisabling, K.otImmergas, K.otSummer, K.otSummerHeat, K.otDhwBlock,
+      K.broker, K.mqPort, K.user, K.security, K.mqVerify, K.clientId, K.prefix, K.topicName, K.mqInterval, K.mqRetain, K.mqEnabled,
+      K.srvPort, K.srvUser, K.srvOn, K.zName, K.zReq, K.zValve, K.zOwn, K.zCtl, K.relayInv, K.flowMin, K.flowMax, K.otDisabling, K.otImmergas, K.otSummer, K.otSummerHeat, K.otDhwBlock,
       K.otCh2Always, K.otCh2Heat, K.otSyncMax, K.otMember, K.otFlags, K.otMaxMod,
       K.swMode, K.led, K.enabled]);
-    var BK_IDENTITY = [K.clientId, K.prefix, K.srvOn];          // restored only on the same thermostat
+    var BK_IDENTITY = [K.clientId, K.topicName, K.srvOn, K.zName, K.zCtl];   // restored only on the same thermostat
+    var BK_GROWN = {};                                          // lists that got longer (new options last): old lengths still good
+    BK_GROWN[K.ecoSensor] = [10];
     var bkNames = {};
     Object.keys(K).forEach(function (n) { bkNames[K[n]] = n; });
     SCHED.forEach(function (k, i) { bkNames[k] = 'schedule_' + (i + 1); });
@@ -1390,10 +1503,15 @@
       BK_TEXTS.forEach(function (k, i) { var t = str(k); if (has(k) && t) b.profiles[BK_PROFILES[i]] = t; });
       return b;
     }
+    function bkSlug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+    function bkBefore114(dev) {
+      var m = /^(\d+)\.(\d+)/.exec((dev || {}).firmware || '');
+      return !m || +m[1] < 1 || (+m[1] === 1 && +m[2] < 14);
+    }
     function bkDownload() {
       var b = makeBackup(), d = new Date();
       function p2(n) { return (n < 10 ? '0' : '') + n; }
-      var name = (deviceTitle || 'thermostat').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') +
+      var name = bkSlug(deviceTitle || 'thermostat') +
         '-settings-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.json';
       var url = URL.createObjectURL(new Blob([JSON.stringify(b, null, 2)], { type: 'application/json' }));
       var a = h('a', { href: url, download: name });
@@ -1421,7 +1539,8 @@
       }
       if (d === 'select') {
         var opts = options(k);
-        if (typeof v !== 'object' || typeof v.i !== 'number' || v.n !== opts.length || v.i < 0 || v.i >= opts.length) return 'skip';
+        if (typeof v !== 'object' || typeof v.i !== 'number' || v.i < 0 || v.i >= opts.length ||
+          (v.n !== opts.length && (BK_GROWN[k] || []).indexOf(v.n) < 0)) return 'skip';
         return !force && str(k) === opts[v.i] ? null : setSelect(k, opts[v.i]);
       }
       if (d === 'text') {
@@ -1463,6 +1582,13 @@
         st = JSON.parse(JSON.stringify(st));
         st.broker = b.device.ip;
       }
+      if (typeof st.prefix === 'string' && !('topicName' in st)) {
+        // saved when one setting held prefix and name (empty = thermostat/<device name>): same topics as then
+        st = JSON.parse(JSON.stringify(st));
+        var pp = st.prefix.replace(/^[\s\/]+|[\s\/]+$/g, ''), ps = pp.lastIndexOf('/');
+        st.prefix = !pp ? (st.mqEnabled && bkBefore114(b.device) ? 'thermostat' : '') : (ps < 0 ? '/' : pp.slice(0, ps));
+        st.topicName = pp.slice(ps + 1);
+      }
       BK_REGULAR.forEach(function (k) { if (k !== K.enabled) add(k); });
       if (b.active_profile) {
         steps.push({ k: K.profile, v: b.active_profile, name: 'profile' });
@@ -1479,7 +1605,7 @@
     }
     var c12 = card('download', 'Settings backup', 'Save every setting to a file on this computer, and load it back here or on another ' +
       'thermostat: the three control profiles and the <b>weekly schedule</b> are included; passwords and WiFi are not. ' +
-      'On another thermostat its MQTT client ID, topic prefix and MQTT server switch are kept.');
+      'On another thermostat its MQTT client ID, topic name and MQTT server switch are kept.');
     var bkFile = h('input', { type: 'file', accept: '.json,application/json', class: 'inp', style: 'width:100%' });
     var bkBar = h('div'), bkProg = h('div', { class: 'progress hide' }, bkBar), bkMsg = h('div', { class: 'fh' });
     var bkRestore = button('Restore', 'upload', '', function () {
@@ -1497,7 +1623,7 @@
         var nSet = Object.keys(b.settings).length, nProf = Object.keys(b.profiles || {}).length;
         var text = 'Restore ' + nSet + ' settings and ' + nProf + ' control profiles saved from ' + (dev.name || 'a thermostat') +
           (dev.firmware ? ' (firmware ' + dev.firmware + ')' : '') + (b.created ? ' on ' + new Date(b.created).toLocaleString() : '') + '? ' +
-          (same ? '' : 'It comes from another thermostat: the MQTT client ID, topic prefix and MQTT server switch of this one are kept; ' +
+          (same ? '' : 'It comes from another thermostat: the MQTT client ID, topic name and MQTT server switch of this one are kept; ' +
             'check the Ecowitt sensor and the MQTT broker afterwards. ') +
           (dev.family && dev.family !== bkFamily() ? 'It comes from another model: the settings this one does not have are skipped. ' : '') +
           'The thermostat restarts at the end.';

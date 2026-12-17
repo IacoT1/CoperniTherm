@@ -14,11 +14,13 @@ Project structure, how CoperniTherm is tested, and how to contribute.
 ├── opentherm-boiler-sim.yaml    OpenTherm boiler simulator (bench tool, M5Stack AtomS3 Lite)
 ├── secrets.yaml.example         template of secrets.yaml (API keys, one per project)
 ├── components/tstat/            local component of the thermostats (loaded by external_components)
-│   ├── __init__.py              enables the ESP-IDF MQTT client and the TLS options in the build
+│   ├── __init__.py              adds Espressif's MQTT client and the TLS options to the build
 │   ├── tstat_core.h             control logic (sources, hysteresis, PID, auto-tune, OpenTherm, LED)
 │   ├── tstat_mqtt.h             MQTT bridge configurable at runtime (esp-mqtt)
 │   ├── tstat_http.h             HTTP receiver of the Ecowitt data (ESP-IDF server on its own port)
 │   ├── tstat_broker.h           built-in MQTT server (MQTT 3.1 / 3.1.1 / 5 broker on lwIP sockets)
+│   ├── tstat_zones.h            zone control: messages of the rooms, request to the boiler
+│   ├── tstat_login.h            login of the web UI, set at runtime
 │   ├── tstat_clock.h            clock: SNTP with configurable server, time zone, time from the Ecowitt gateway
 │   └── tstat_mqtt_ca.h          custom CA for "TLS (custom CA)"
 ├── components/otsim/            boiler simulator: boiler side of the OpenTherm protocol and thermal model
@@ -37,14 +39,15 @@ The four thermostat YAML files differ only in the hardware (the Shellys also hav
 
 ## Verification
 
-**On real hardware** (ESPHome 2026.11):
+**On real hardware** (ESPHome 2026.11 and 2026.12):
 - the four versions built, installed and in use: ESP32-S3, M5Stack AtomS3 Lite, Shelly 1 Gen3 and Shelly 1 Gen4 (SW input, button, relay and LED checked, header pinout measured with probe firmwares); the Shelly 1 Gen4 with an Ecowitt gateway and an MQTT broker, December 2026;
+- [zone control](zones.md) and web login on the bench: an M5 for the boiler, a Shelly 1 Gen3 and a Gen4 for the rooms; requests of one and two rooms, valve opening time, a room without power, MQTT server off;
 - an Ecowitt gateway as temperature source, also through the built-in MQTT server running on a Shelly, with the gateway, an M5 and a second Shelly connected to it;
 - the interface and the weekly schedule shown to a heating installer;
 - the OpenTherm output of an M5 thermostat against the [boiler simulator](opentherm.md#opentherm-boiler-simulator-bench-test) on a second AtomS3 Lite, connected GPIO to GPIO with 1 kΩ resistors: 1511 requests and 1511 answers in 12 minutes, no receive errors; the thermostat showed status, flow setpoint, flow and return temperature, modulation and flame. The commands of the simulator gave on the thermostat: *Boiler fault* → status *Boiler fault*; *Hot water tap open* → *flame on · hot water*, modulation 100 %; *No response* → *No response from the boiler*, with flow, return, modulation, flame and fault empty until the simulator answers again; *Optional readings missing* → return and modulation empty. After about 5600 requests in 35 minutes, still no receive errors;
 - the [settings backup](install.md#settings-backup): a backup of an M5 restored on the same M5 after a factory reset (passwords entered again by hand), and on a Shelly 1 Gen3, where the settings the Shelly does not have were left out.
 
-**Not yet tested on hardware**: the OpenTherm output with a real boiler, and therefore an OpenTherm adapter on a real line; the [adapter board](../../hardware/opentherm-adapter-shelly1/) of this project (versions 1.0 and 2.0: work on the bench, not yet tested on a boiler).
+**Not yet tested on hardware**: [zone control](zones.md) on a heating system; the OpenTherm output with a real boiler, and therefore an OpenTherm adapter on a real line; the [adapter board](../../hardware/opentherm-adapter-shelly1/) of this project (versions 1.0 and 2.0: work on the bench, not yet tested on a boiler).
 
 **On the PC**, at every change (`sh tests/run_tests.sh`, `sh tests/run_ui_tests.sh`, GitHub Actions):
 - the control logic with a thermal simulation (hysteresis, auto-tune and PID in heating and cooling, fail-safe, MQTT/Ecowitt → ENV III fallback, thermal protection, LED colors and blink patterns of the Shelly LED);
@@ -54,11 +57,12 @@ The four thermostat YAML files differ only in the hardware (the Shellys also hav
 - the MQTT bridge with a simulated esp-mqtt client (sanitizers on), including the parsing of the Ecowitt GW3000 payload and the retained flag;
 - the Ecowitt HTTP receiver with a simulated ESP-IDF server (fragmented POST, payload in the path, bad requests, port change);
 - the built-in MQTT server on real sockets with an MQTT client written for the purpose (73 checks, also under AddressSanitizer): 3.1 / 3.1.1 / 5 clients, wildcards, retained, last will, keepalive, QoS 1 and 2, authentication, client limit, takeover by client ID, persistent sessions, fragmented and large packets, slow clients, forwarding of Ecowitt HTTP data, port change;
+- zone control with a simulated clock: boiler without a sensor, valve opening time, change from one zone to another, minimum times, silent zones, restart, own sensor fault, heating and cooling, OpenTherm flow temperature, list full; and the web login (accepted characters, change, switch-off);
 - the weekly schedule (reading/writing the days, override, slot changes, pause during auto-tune, setpoint maximum limit) and the conversion of `dateutc`;
 - the control profiles: factory values, storage as text, switching from one profile to another and back, adoption of the existing settings after the update, out-of-range values, auto-tune stopped on a profile change;
-- the web UI in headless Chrome against a server that imitates the ESPHome web_server v3 API (desktop and mobile, URLs by object_id and by name, ESP32-S3/M5 and Shelly entity sets, Schedule page, OpenTherm card, settings backup and restore on the same thermostat and on another one).
+- the web UI in headless Chrome against a server that imitates the ESPHome web_server v3 API (desktop and mobile, URLs by object_id and by name, ESP32-S3/M5 and Shelly entity sets, Schedule page, OpenTherm card, zones, settings backup and restore on the same thermostat and on another one, web login with the same Digest check as ESPHome).
 
-GitHub Actions also builds every firmware, and the probe firmware of the Gen4, with ESPHome 2026.11.2.
+GitHub Actions also builds every firmware, and the probe firmware of the Gen4, with ESPHome 2026.11.2 (ESP-IDF 5) and 2026.12.1 (ESP-IDF 6).
 
 ## How it is tested
 

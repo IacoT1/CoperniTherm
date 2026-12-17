@@ -220,7 +220,8 @@ with sync_playwright() as p:
     check(eco_topic.is_visible() and not topic.is_visible(), "Ecowitt fields shown, MQTT JSON topic hidden")
     check(eco_topic.input_value() == "ecowitt/gw3000", "Ecowitt topic loaded")
     ecs = page.locator(".field:has(.fl:text-is('Ecowitt temperature sensor')) select")
-    check(ecs.evaluate("s => s.options.length") == 10, "Ecowitt sensor list: gateway + CH1..CH8 + outdoor")
+    check(ecs.evaluate("s => s.options.length") == 18,
+          "Ecowitt sensor list: gateway + CH1..CH8 + outdoor + WN34 CH1..CH8")
     ecs.select_option("External CH1 (temp1f)")
     time.sleep(0.5)
     check(any(l["params"].get("option") == "External CH1 (temp1f)" and l["matched"] for l in server_log()), "Ecowitt sensor POST CH1")
@@ -256,7 +257,7 @@ with sync_playwright() as p:
     sec.select_option("TLS (CA bundle)")
     time.sleep(0.5)
     check(any(l["params"].get("option") == "TLS (CA bundle)" and l["matched"] for l in server_log()), "security option with spaces")
-    check("thermostat/smart-thermostat-a1b2c3/set/<key>" in page.inner_text(".topics"), "topic reference uses active prefix")
+    check("copernitherm/smart-thermostat-a1b2c3/set/<key>" in page.inner_text(".topics"), "topic reference uses active prefix")
     check("1013.4 hPa" in page.inner_text("#page-settings"), "ENV III pressure in live readings")
     alt = page.locator(".field:has(.fl:text-is('Altitude')) input")
     alt.fill("320"); alt.press("Enter"); time.sleep(0.6)
@@ -513,7 +514,7 @@ with sync_playwright() as p:
 
     # firmware version in the System card: project version, then the ESPHome version
     sysc = page.locator(".card:has(h2:text-is('System'))").inner_text()
-    check("1.13.5 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("1.14.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
     check("Smart Thermostat a1b2c3" in sysc, "System card: the real device name (friendly name)")
 
     # settings backup: download, change some values, restore
@@ -530,7 +531,8 @@ with sync_playwright() as p:
     check(len(bkp.get("profiles", {})) == 3 and (bkp.get("active_profile") or {}).get("n") == 3,
           "backup: the three control profiles and the active one saved")
     check("pass" not in st and "srvPass" not in st, "backup: no passwords in the file")
-    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.13.5", "backup: device identity")
+    check("webUser" not in st and "webPass" not in st and "zReq" in st and "zValve" in st, "backup: zone settings, not the web login")
+    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.14.0", "backup: device identity")
     orig_sp, orig_mon = st["sp"], st["schedule_1"]
     server_set("number/setpoint", 25.5)
     server_set("text/schedule_monday", ",".join(["18.0"] * 24))
@@ -567,16 +569,41 @@ with sync_playwright() as p:
     check(any(l["matched"] == "button/restart" for l in server_log()[-5:]), "restore: restart at the end")
     page.wait_for_event("load", timeout=20000)
     time.sleep(1.0)
+    check(st.get("prefix") == "" and st.get("topicName") == "", "backup: topic prefix and name saved")
+    if MODE == "object_id":  # backups with prefix and name in one setting: same topics as then
+        for fw, old, prefix, name in (("1.13.5", "", "thermostat", None), ("1.13.5", "home/smart-thermostat", "home", "smart-thermostat"), ("1.14.0", "test1", "/", "test1")):
+            server_set("text/mqtt_topic_prefix", "changed")
+            time.sleep(0.4)
+            settings = {k: v for k, v in dict(st, mqEnabled=True, prefix=old).items() if k != "topicName"}
+            opath = str(bpath) + "-old.json"
+            json.dump(dict(bkp, device=dict(bkp["device"], firmware=fw), settings=settings), open(opath, "w"))
+            bk = page.locator(".card:has(h2:text-is('Settings backup'))")
+            log = restore(opath)
+            check(sent(log, "text/mqtt_topic_prefix", prefix), f"restore of an older backup ('{old}'): topic prefix '{prefix}'")
+            check(sent(log, "text/mqtt_topic_name", name) if name else not sent(log, "text/mqtt_topic_name"), f"restore of an older backup ('{old}'): topic name")
+            page.wait_for_event("load", timeout=20000)
+            time.sleep(1.0)
+        server_set("text/mqtt_topic_name", "")
     if MODE == "object_id":  # restore on another thermostat
         clone = dict(bkp)
         clone["device"] = dict(bkp["device"], mac="AA:BB:CC:00:11:22", ip="192.168.1.99")
-        clone["settings"] = dict(st, clientId="zone-1", srvOn=True, broker="")
+        # ... with the Ecowitt list of the firmwares before 1.14 (10 sensors instead of 18)
+        clone["settings"] = dict(st, clientId="zone-1", prefix="home", topicName="living", srvOn=True, broker="", zCtl=True, zName="Bathroom",
+                                 ecoSensor={"i": 3, "n": 10, "o": "External CH3 (temp3f)"},
+                                 security={"i": 1, "n": 3, "o": "x"})
         cpath = str(bpath) + "-clone.json"
         json.dump(clone, open(cpath, "w"))
         bk = page.locator(".card:has(h2:text-is('Settings backup'))")
         log = restore(cpath)
         check(not sent(log, "text/mqtt_client_id") and not sent(log, "switch/mqtt_server"),
               "restore on another thermostat: client ID and MQTT server switch kept")
+        check(sent(log, "text/mqtt_topic_prefix", "home") and not sent(log, "text/mqtt_topic_name"),
+              "restore on another thermostat: same topic prefix, own topic name")
+        check(not sent(log, "switch/zone_control") and not sent(log, "text/zone_name"),
+              "restore on another thermostat: zone control and zone name kept")
+        check(any(l["matched"] == "select/ecowitt_sensor" and l["params"].get("option") == "External CH3 (temp3f)" for l in log),
+              "restore: Ecowitt sensor of an older backup (shorter list)")
+        check(not sent(log, "select/mqtt_security"), "restore: another list with a different length is left out")
         check(sent(log, "text/mqtt_broker", "192.168.1.99"),
               "restore from the thermostat with the MQTT server: broker = its IP address")
         page.wait_for_event("load", timeout=20000)

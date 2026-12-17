@@ -2,7 +2,7 @@
 
 [← CoperniTherm](../../README.it.md) · [English](../en/troubleshooting.md) · **Italiano**
 
-- **`the ESP-IDF 'mqtt' component is not part of this build`**: la versione di ESPHome esclude il componente MQTT di ESP-IDF e `__init__.py` non è riuscito a riattivarlo. Aggiungere sotto `esp32: framework:` il componente gestito `espressif/mqtt` (sintassi `components:` della propria versione di ESPHome) e segnalare la versione usata.
+- **`the ESP-IDF 'mqtt' component is not part of this build`**: da ESPHome 2026.12 (ESP-IDF 6) il client MQTT è un componente separato, che CoperniTherm aggiunge da solo dalla versione 1.14.0: aggiornare l'intera cartella, compresa `components/tstat`. Se succede ancora, segnalare la versione di ESPHome.
 - **ENV III non trovato**: controllare cablaggio e pin (sulla Shelly: adattatore v2.0 inserito a fondo, cavo Grove collegato); nello scan `i2c` all'avvio devono comparire 0x44 (SHT30) e 0x70 (QMP6988).
 - **Shelly: non si avvia con l'ENV III collegato, oppure il log segnala `clear bus failed` / `reset hardware failed`**: controllare per prima cosa che l'header dell'adattatore faccia contatto sicuro nella presa della Shelly. Una presa allargata dà un contatto intermittente sulle linee I²C e sul pin di boot (pin 6 dell'header): vedi [ENV III sulla Shelly](hardware.md#env-iii-sulla-shelly-adattatore-v20).
 - **Ecowitt: nessun dato**: verificare con MQTT Explorer il topic esatto e che il payload contenga il canale scelto (es. `temp1f` per CH1). Il log mostra `Ecowitt data on '…' has no value for sensor '…'` se il canale manca.
@@ -13,3 +13,6 @@
 - **MQTT server "Error: cannot listen on port …"**: la porta è già usata (80 dalla WebUI, 8080 dal ricevitore Ecowitt): sceglierne un'altra. Il server riprova da solo ogni 30 s.
 - **Il termostato con il server non si collega a sé stesso**: *MQTT enabled* deve essere acceso e l'indirizzo del broker vuoto (oppure `127.0.0.1`); con utente e password impostati nel server e un utente diverso in *MQTT broker*, vale quello di *MQTT broker*.
 - **MQTT "Error: broker refused connection"**: credenziali o permessi sul broker. **"TLS certificate verification failed"**: provare *TLS (CA bundle)* o disattivare *Verify hostname* se si usa un IP.
+- **Zone: una stanza non compare nell'elenco**: sul termostato della stanza *Heat request to boiler* deve essere acceso e *MQTT status* collegato, allo stesso broker del termostato della caldaia; il *Topic prefix* deve essere lo stesso su entrambi. La scheda *Zones* di ciascuno mostra il topic su cui invia o ascolta: vedi [Topic](zones.md#topic).
+- **Zone: una stanza chiede calore ma la caldaia non parte**: il termostato della caldaia deve essere acceso (*Thermostat*) e nello stesso modo (riscaldamento / raffreddamento); lo stato *Waiting for the zone valves* dura quanto il *Valve opening time*. Con il PID nelle stanze vedi i [consigli](zones.md#consigli) su ciclo e tempo minimo di accensione.
+- **Login della WebUI dimenticato**: reset di fabbrica tenendo premuto per 5 s il pulsante sul dispositivo.

@@ -21,7 +21,7 @@ import i18n_it as T  # noqa: E402
 SRC = os.path.dirname(HERE)
 DST = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(SRC), "thermostat-esphome-ita")
 YAMLS = ["smart-thermostat.yaml", "thermostat-m5.yaml", "thermostat-shelly1g3.yaml", "thermostat-shelly1g4.yaml"]
-HEADERS = ["tstat_core.h", "tstat_mqtt.h", "tstat_http.h", "tstat_clock.h", "tstat_broker.h"]
+HEADERS = ["tstat_core.h", "tstat_mqtt.h", "tstat_http.h", "tstat_clock.h", "tstat_broker.h", "tstat_zones.h", "tstat_login.h"]
 DOMAINS = "sensor|binary_sensor|text_sensor|switch|number|select|text|button"
 
 problems = []
@@ -212,13 +212,14 @@ for p, frs in T.TEST_PY_FRAGMENTS.items():
     s = fragments(s, frs, p)
     s = translate_py(s, merged(PY_TEXT, UI_ALL), PY_USED)
     write(p, s)
-for p in ("tests/ui_test.py", "tests/ui_test_shelly.py", "tests/touch_test.py", "tests/mock_esphome.py", "tests/make_screenshots.py"):
+for p in ("tests/ui_test.py", "tests/ui_test_shelly.py", "tests/ui_test_zones.py", "tests/touch_test.py", "tests/mock_esphome.py", "tests/make_screenshots.py"):
     if p not in T.TEST_PY_FRAGMENTS:
         s = translate_py(read(p), merged(PY_TEXT, UI_ALL), PY_USED)
         write(p, s)
 
 CPP_TEST_USED = set()
-for p in ("tests/sim_core.cpp", "tests/mqtt_bridge_test.cpp", "tests/http_receiver_test.cpp", "tests/otguard_test.cpp"):
+for p in ("tests/sim_core.cpp", "tests/mqtt_bridge_test.cpp", "tests/http_receiver_test.cpp", "tests/otguard_test.cpp",
+          "tests/zones_test.cpp"):
     s = read(p)
     s = fragments(s, T.TEST_CPP_FRAGMENTS.get(p, []), p)
     s = translate_c_literals(s, merged(T.CPP, T.CPP_TEST), p, CPP_TEST_USED)
