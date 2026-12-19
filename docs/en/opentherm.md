@@ -28,19 +28,19 @@ The connections are **crossed**: adapter OUT to the input of the thermostat, IN 
 
 ## How it works
 
-1. *Settings → Thermostat → Output* = **OpenTherm** in the profile that drives the boiler (for example *Boiler*). The algorithm switches to **PID** and stays there as long as the output is OpenTherm (if *Hysteresis* is chosen, the selector goes back to PID within a second).
+1. *Settings → Thermostat → OpenTherm* on, in the profile that drives the boiler (for example *Boiler*). The algorithm switches to **PID** and stays there as long as OpenTherm is on; switching it off leaves the PID.
 2. *Flow temperature minimum* / *maximum* (*Settings → Thermostat*, keys `flow_min` / `flow_max`, default 30 / 60 °C, shared by the three profiles): PID output 0 % = minimum, 100 % = maximum, in 0.1 °C steps. As a reference: about 40 °C maximum for floor heating (in any case within the limit of the screed), 60–70 °C for radiators. The limit set on the boiler applies as well.
-3. Without heating demand (PID output below 0.2 %; it restarts above 1 %) the thermostat sends a flow setpoint of **0** and disables heating: the boiler stops (other ways to stop it: *Circuit disabling action* in [Boiler compatibility](boilers.md#boiler-compatibility)). The same with the thermostat off, sensor fault, firmware update, reset, thermal protection (Shelly) and in *Cooling* mode: OpenTherm drives **heating only** (the web UI shows a warning).
+3. Without heating demand (PID output below 0.2 %; it restarts above 1 %) the thermostat sends a flow setpoint of **0** and disables heating: the boiler stops (other ways to stop it: *Circuit disabling action* in [Boiler compatibility](boilers.md#boiler-compatibility)). The same with the thermostat off, sensor fault, firmware update, reset, thermal protection (Shelly) and in *Cooling* mode: here OpenTherm only tells the boiler not to heat, while the relay and MQTT follow the request for cold, for example for a heat pump and for fans.
 4. The *Minimum on / off time* of the profile applies here too, to the heating enable; the *PID cycle time* is not used.
 5. **Auto-tune**: the relay test switches the boiler on at the maximum flow temperature and off, then computes Kp / Ki / Kd. The parameters depend on the minimum–maximum range: if it is changed a lot, repeat the auto-tune.
 6. **Domestic hot water**: stays managed by the boiler with its own settings (the thermostat always leaves it enabled).
-7. The relay stays open and the `<base>/relay` topic stays `OFF`; *Output active* and `demand` show the heating request.
+7. **Relay**: if it is on too, it closes from *Relay threshold* up, and `<base>/relay` with it; see [Outputs](control.md#outputs). *Output active* and `demand` show that the boiler is asked for heat, even below the threshold. Do not wire the relay and OpenTherm to the same boiler terminals.
 
-Without an adapter, or with another output, the component keeps polling the line without an answer: no effect on the rest of the thermostat, and the log of the component is limited to errors (`logs: opentherm: ERROR`). A reading the boiler does not support (answer *Unknown-DataId* or *Data-Invalid*, or a flow temperature of 0 °C) is not published, so its field stays empty instead of showing a meaningless value; a reading the boiler never answers at all is left out after a few attempts, so that it cannot stop the other messages (see [Boiler compatibility](boilers.md#boiler-compatibility)). If the boiler stops answering for 30 s, flow, return, modulation, flame and fault become unknown (empty in the web UI, `unknown` in Home Assistant, `null` on MQTT) until it answers again, so old values are never shown as current.
+Without an adapter, or with OpenTherm off, the component keeps polling the line without an answer: no effect on the rest of the thermostat, and the log of the component is limited to errors (`logs: opentherm: ERROR`). A reading the boiler does not support (answer *Unknown-DataId* or *Data-Invalid*, or a flow temperature of 0 °C) is not published, so its field stays empty instead of showing a meaningless value; a reading the boiler never answers at all is left out after a few attempts, so that it cannot stop the other messages (see [Boiler compatibility](boilers.md#boiler-compatibility)). If the boiler stops answering for 30 s, flow, return, modulation, flame and fault become unknown (empty in the web UI, `unknown` in Home Assistant, `null` on MQTT) until it answers again, so old values are never shown as current.
 
 ## Status and readings
 
-*Settings → OpenTherm boiler* (shown with the OpenTherm output) and the Home Assistant entities:
+*Settings → OpenTherm boiler* (shown with OpenTherm on) and the Home Assistant entities:
 
 | Entity | Content |
 |---|---|
@@ -54,9 +54,9 @@ Without an adapter, or with another output, the component keeps polling the line
 | *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | link counters since the last restart: requests sent, requests without an answer, longest gap between two status answers in the last minutes (normally about 1 s, empty until the boiler answers); disabled by default in Home Assistant |
 | *Boiler member ID* | MemberID code reported by the boiler (OpenTherm ID 3); disabled by default in Home Assistant |
 
-The Home page shows the flow temperature in the *Output* tile (`OpenTherm · flow 44.5 °C · flame on`) and a warning if the boiler does not answer or reports a fault; with a boiler fault the LED of the Shelly blinks fast.
+The Home page shows the flow temperature in the *Output* tile (`OpenTherm · flow 44.5 °C · flame on · relay off`) and a warning if the boiler does not answer or reports a fault; with a boiler fault the LED of the Shelly blinks fast.
 
-MQTT: `<base>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; the same go on `<base>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}`, and the compatibility options below (`{"ot_immergas_fix":true}`, …).
+MQTT: `<base>/state` contains the fields `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; the same go on `<base>/opentherm` at every change; `flow_setpoint` also in the `relay` event. Commands: `{"opentherm_enabled":true}`, `{"flow_min":30,"flow_max":55}`, and the compatibility options below (`{"ot_immergas_fix":true}`, …).
 
 ## OpenTherm boiler simulator (bench test)
 
@@ -70,7 +70,7 @@ Direct GPIO-to-GPIO connection, **no adapters** (both boards work at 3.3 V), wit
 | OpenTherm input (`opentherm_in_pin`) | ← 1 kΩ ← | G8 (`out_pin`) |
 | GND | — | GND |
 
-With two AtomS3 Lite: G8 of the thermostat to G7 of the simulator, G7 of the thermostat to G8 of the simulator. The resistors protect the outputs if two pins ever drive the same wire, for example during start-up or with a pin configured wrongly. On the thermostat choose the **OpenTherm** output (*Settings → Thermostat → Output*); with another output the thermostat still polls the boiler, with heating disabled.
+With two AtomS3 Lite: G8 of the thermostat to G7 of the simulator, G7 of the thermostat to G8 of the simulator. The resistors protect the outputs if two pins ever drive the same wire, for example during start-up or with a pin configured wrongly. On the thermostat switch **OpenTherm** on (*Settings → Thermostat*); with OpenTherm off the thermostat still polls the boiler, with heating disabled.
 
 **Shelly**: header pins 1 (output) and 3 (input), GND on pin 7. The ground of the Shelly is the L terminal, and here it is joined to the USB ground of the simulator, i.e. to the PC: the Shelly must be powered **from DC only** (12 V⎓ or 24–48 V⎓) by an isolated supply, **never from the mains**.
 

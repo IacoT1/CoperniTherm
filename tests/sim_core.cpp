@@ -498,34 +498,57 @@ int main() {
     // factory values
     const ControlProfile hp = default_profile(PROFILE_HEAT_PUMP), bo = default_profile(PROFILE_BOILER),
                          cu = default_profile(PROFILE_CUSTOM);
-    CHECK(hp.output == OUT_MQTT && bo.output == OUT_RELAY && cu.output == OUT_BOTH, "default outputs MQTT / relay / both");
+    CHECK(!hp.relay && bo.relay && cu.relay && !hp.opentherm && !bo.opentherm && !cu.opentherm && !cu.trv && cu.relay_threshold == 0,
+          "default outputs: relay off for the heat pump, on for the others");
     CHECK(hp.min_on_s == 900 && hp.min_off_s == 900 && hp.cycle_min == 60 && hp.tune_cycles == 2, "heat pump: long cycles");
-    // log line "Output ON / OFF": only the channels of the active route
-    CHECK(output_where(OUT_RELAY, true, false, 0) == std::string("relay") + " ON", "log: relay only");
+    // log line "Output ON / OFF" (log text: English in both versions)
+    const std::string on = std::string("relay") + " ON";
     CHECK(control_text(ALGO_PID, 0.545f) == "PID 54.5 %" && control_text(ALGO_PID, NAN) == "PID" &&
-          control_text(ALGO_HYSTERESIS, 0.5f) == std::string("hyster") + "esis", "log: algorithm and PID output");  // log text: English in both versions
-    CHECK(output_where(OUT_MQTT, false, true, 0) == "MQTT ON", "log: MQTT only");
-    CHECK(output_where(OUT_BOTH, true, true, 0) == "relay ON, MQTT ON", "log: relay + MQTT");
-    CHECK(output_where(OUT_OPENTHERM, false, false, 42.0f) == "OpenTherm, flow setpoint 42.0 C", "log: OpenTherm flow setpoint");
-    CHECK(output_where(OUT_OPENTHERM, false, false, 0) == "OpenTherm, heating off", "log: OpenTherm off, no relay mentioned");
+          control_text(ALGO_HYSTERESIS, 0.5f) == std::string("hyster") + "esis", "log: algorithm and PID output");
+    CHECK(output_where(true, true, true, false, 0) == on + ", MQTT ON", "log: relay and MQTT");
+    CHECK(output_where(false, false, true, false, 0) == "MQTT ON", "log: relay not used");
+    CHECK(output_where(false, false, true, true, 42.0f) == "MQTT ON, OpenTherm flow setpoint 42.0 C", "log: OpenTherm flow setpoint");
+    CHECK(output_where(true, true, true, true, 0) == on + ", MQTT ON, OpenTherm heating off", "log: relay and OpenTherm");
     for (int p = 0; p < PROFILE_COUNT; p++) {
       const ControlProfile f = default_profile(p);
       CHECK(f.min_on_s + f.min_off_s < f.cycle_min * 60.0f * 0.75f,
             "factory profile %d: minimum times leave a usable PID range in the cycle", p);
     }
     CHECK(format_profile(cu) == format_profile(ControlProfile()), "custom = historical defaults");
-    CHECK(route_relay(OUT_RELAY) && !route_mqtt(OUT_RELAY) && !route_relay(OUT_MQTT) && route_mqtt(OUT_MQTT) &&
-          route_relay(OUT_BOTH) && route_mqtt(OUT_BOTH), "output routing");
+    // "output" of the MQTT messages: the words of the older versions, in both directions
+    for (const char *w : {"relay", "mqtt", "both", "opentherm"}) {
+      bool r = false, o = false;
+      CHECK(parse_output(w, r, o) && output_key(r, o) == std::string(std::string(w) == "relay" ? "both" : w), "output '%s'", w);
+    }
+    {
+      bool r = false, o = true;
+      CHECK(parse_output("Relay + MQTT", r, o) && r && !o && parse_output("1", r, o) && !r && !o && parse_output(" OT ", r, o) && !r && o,
+            "output: other spellings");
+      CHECK(!parse_output("", r, o) && !parse_output("4", r, o) && !parse_output("trv", r, o) && !r && o, "output: unknown words refused");
+    }
     // text round trip
     ControlProfile x = hp;
     x.algorithm = ALGO_PID;
+    x.relay = x.opentherm = x.trv = true; x.relay_threshold = 35;
     x.kp = 1.2345f; x.ki = 0.000321f; x.kd = 12.5f; x.tune_rule = RULE_NO_OVERSHOOT; x.tune_band = 0.35f;
     ControlProfile y;
     const std::string txt = format_profile(x);
-    CHECK(parse_profile(txt, y) && format_profile(y) == txt, "profile text round trip: %s", txt.c_str());
-    CHECK(!parse_profile("", y) && !parse_profile("1,0,2", y) && !parse_profile("2" + txt.substr(1), y) &&
+    CHECK(parse_profile(txt, y) && format_profile(y) == txt && y.relay && y.opentherm && y.trv && y.relay_threshold == 35 && txt.size() < 120,
+          "profile text round trip: %s", txt.c_str());
+    CHECK(!parse_profile("", y) && !parse_profile("1,0,2", y) && !parse_profile("1" + txt.substr(1), y) && !parse_profile("3" + txt.substr(1), y) &&
           !parse_profile(txt + ",5", y) && !parse_profile("1,0,2,abc,0.5,0.0005,0,10,60,60,1,0.2,4,4,3", y), "invalid texts rejected");
-    CHECK(parse_profile("1,7,9,99,500,5,1e9,0,-5,99999,9,9,0,99,0", y) && y.algorithm == 1 && y.output == OUT_OPENTHERM && y.hysteresis == 5.0f &&
+    // texts stored by v1.14.0 and older: "Output" was a list (relay / MQTT / both / OpenTherm)
+    const bool old_relay[] = {true, false, true, false}, old_ot[] = {false, false, false, true};
+    for (int o = 0; o < 4; o++) {
+      const std::string old = "1,1," + std::to_string(o) + ",0.3,1.2000,0.000300,5.00,60,900,900,2,0.35,8,8,2";
+      CHECK(parse_profile(old, y) && y.relay == old_relay[o] && y.opentherm == old_ot[o] && !y.trv && y.relay_threshold == 0 &&
+            y.algorithm == ALGO_PID && y.hysteresis == 0.3f && y.kp == 1.2f && y.ki == 0.0003f && y.kd == 5.0f && y.cycle_min == 60 &&
+            y.min_on_s == 900 && y.min_off_s == 900 && y.tune_rule == RULE_NO_OVERSHOOT && y.tune_band == 0.35f && y.tune_rise_h == 8 &&
+            y.tune_fall_h == 8 && y.tune_cycles == 2, "profile of an older version, output %d", o);
+    }
+    CHECK(parse_profile("2,7,99,500,99,500,5,1e9,0,-5,99999,9,9,0,99,0", y) && y.relay && y.opentherm && y.trv && y.relay_threshold == 100,
+          "outputs and threshold clamped");
+    CHECK(parse_profile("1,7,9,99,500,5,1e9,0,-5,99999,9,9,0,99,0", y) && y.algorithm == 1 && y.opentherm && y.hysteresis == 5.0f &&
           y.kp == 100.0f && y.ki == 1.0f && y.cycle_min == 1.0f && y.min_on_s == 0 && y.min_off_s == 1800 && y.tune_rule == 2 &&
           y.tune_rise_h == 1 && y.tune_fall_h == 24 && y.tune_cycles == 1, "out-of-range values clamped");
     // bank: boot adoption, edits, switching
@@ -551,7 +574,7 @@ int main() {
     CHECK(back.kp == 0.9f && back.hysteresis == 0.7f && b.p[PROFILE_HEAT_PUMP].kp == 2.0f, "switching back restores each profile");
     ProfileBank b2;                            // reboot: texts restored
     b2.restore(PROFILE_HEAT_PUMP, format_profile(b.p[PROFILE_HEAT_PUMP]));
-    CHECK(b2.p[PROFILE_HEAT_PUMP].kp == 2.0f && b2.p[PROFILE_HEAT_PUMP].output == OUT_MQTT, "profile restored from its text");
+    CHECK(b2.p[PROFILE_HEAT_PUMP].kp == 2.0f && !b2.p[PROFILE_HEAT_PUMP].relay, "profile restored from its text");
 
     // controller: a profile change resets the algorithms and stops the auto-tune
     Settings s;
@@ -597,7 +620,7 @@ int main() {
     Settings s;
     s.enabled = true;
     s.algo = ALGO_HYSTERESIS;  // ignored: OpenTherm always uses the PID
-    s.analog = true;
+    s.opentherm = true;
     s.setpoint = 20.0f;
     s.kp = 0.5f;
     s.ki = 0.0005f;
@@ -612,18 +635,19 @@ int main() {
     long ch_switches = 0;
     bool last_ch = false;
     float fmin = 1e9f, fmax = -1e9f;
-    bool range_ok = true;
+    bool range_ok = true, same = true;
     for (uint32_t i = 0; i < 12 * 3600; i++) {
       c.tick(now, std::round(r.sensor * 100.0f) / 100.0f, s);
       const float f = c.flow_setpoint(tmin, tmax);
-      if (c.relay() && (f < tmin - 1e-3f || f > tmax + 1e-3f)) range_ok = false;
-      if (!c.relay() && f != 0.0f) range_ok = false;
+      if (c.boiler() && (f < tmin - 1e-3f || f > tmax + 1e-3f)) range_ok = false;
+      if (!c.boiler() && f != 0.0f) range_ok = false;
       const float power = f > 0 ? clampv((f - r.T) / (tmax - 20.0f), 0.0f, 1.0f) : 0.0f;
       r.heat += (power - r.heat) / r.lag_s;
       r.T += 1.0f / r.tau * (r.Tout + r.gain * r.heat - r.T);
       r.sensor += (r.T - r.sensor) / r.sens_s;
-      if (c.relay() != last_ch) {
-        last_ch = c.relay();
+      same &= c.relay() == c.boiler();
+      if (c.boiler() != last_ch) {
+        last_ch = c.boiler();
         if (i >= 6 * 3600) ch_switches++;
       }
       if (i >= 6 * 3600) {
@@ -635,6 +659,7 @@ int main() {
     printf("OpenTherm: mean=%.2f min=%.2f max=%.2f CH switches/6h=%ld flow %.1f..%.1f\n", st.sum / st.n, st.mn, st.mx,
            ch_switches, fmin, fmax);
     CHECK(c.pid_active(), "OpenTherm forces the PID");
+    CHECK(same, "threshold 0: the relay is ON whenever the boiler heats");
     CHECK(range_ok, "flow setpoint within the range while enabled, 0 while disabled");
     CHECK(std::fabs(st.sum / st.n - s.setpoint) < 0.2, "OpenTherm mean error too large");
     CHECK(st.mx - st.mn < 0.5, "OpenTherm ripple too large (%.2f)", st.mx - st.mn);
@@ -643,25 +668,25 @@ int main() {
     // room above the setpoint: heating disabled (after the minimum ON time)
     s.setpoint = 15.0f;
     for (int i = 0; i < 1800; i++) { c.tick(now, 20.0f, s); now += 1000; }
-    CHECK(!c.relay() && c.flow_setpoint(tmin, tmax) == 0.0f, "warm room: heating disabled, setpoint 0");
+    CHECK(!c.relay() && !c.boiler() && c.flow_setpoint(tmin, tmax) == 0.0f, "warm room: heating disabled, setpoint 0");
     // sensor fault: immediately 0
     s.setpoint = 25.0f;
     s.min_off_ms = 0;
     for (int i = 0; i < 120; i++) { c.tick(now, 18.0f, s); now += 1000; }
-    CHECK(c.relay() && c.flow_setpoint(tmin, tmax) > tmin, "cold room: heating enabled above the minimum");
+    CHECK(c.relay() && c.boiler() && c.flow_setpoint(tmin, tmax) > tmin, "cold room: heating enabled above the minimum");
     c.tick(now, NAN, s);
     now += 1000;
-    CHECK(!c.relay() && c.flow_setpoint(tmin, tmax) == 0.0f, "fault: setpoint 0 at once (ignores the minimum ON time)");
+    CHECK(!c.relay() && !c.boiler() && c.flow_setpoint(tmin, tmax) == 0.0f, "fault: setpoint 0 at once (ignores the minimum ON time)");
     // auto-tune: ON / OFF at the maximum flow temperature
     for (int i = 0; i < 60; i++) { c.tick(now, 18.0f, s); now += 1000; }
     CHECK(c.start_autotune(now, s, 0.2f, RULE_TYREUS_LUYBEN, true) == nullptr, "auto-tune accepted on OpenTherm");
     c.tick(now, 18.0f, s);
     now += 1000;
-    CHECK(c.relay() && c.flow_setpoint(tmin, tmax) == tmax, "auto-tune heats at the maximum flow temperature");
+    CHECK(c.relay() && c.boiler() && c.flow_setpoint(tmin, tmax) == tmax, "auto-tune heats at the maximum flow temperature");
     c.stop_autotune();
     // reversed limits are put in order
     CHECK(c.flow_setpoint(60.0f, 30.0f) >= 30.0f, "reversed limits");
-    // Cooling mode: a boiler never heats to cool the room
+    // Cooling mode: the boiler never heats, the relay and MQTT follow the request of cold
     {
       Settings k = s;
       k.dir = DIR_COOL;
@@ -669,23 +694,27 @@ int main() {
       Controller ck;
       uint32_t t = 1000;
       ck.begin(t);
-      bool any = false;
-      for (int i = 0; i < 600; i++) { ck.tick(t, 26.0f, k); any |= ck.relay() || ck.flow_setpoint(tmin, tmax) > 0; t += 1000; }
-      CHECK(!any && !ck.fault(), "OpenTherm in Cooling mode: no demand, setpoint 0");
-      CHECK(ck.start_autotune(t, k, 0.2f, RULE_TYREUS_LUYBEN, true) != nullptr, "no auto-tune on OpenTherm in Cooling mode");
+      bool flow = false;
+      for (int i = 0; i < 600; i++) { ck.tick(t, 26.0f, k); flow |= ck.boiler() || ck.flow_setpoint(tmin, tmax) > 0; t += 1000; }
+      CHECK(!flow && !ck.fault(), "OpenTherm in Cooling mode: heating of the boiler off, setpoint 0");
+      CHECK(ck.relay() && ck.active() && ck.pid_output() > 0.9f && ck.status() == ST_COOLING, "warm room in Cooling mode: relay and MQTT ON");
+      for (int i = 0; i < 1800; i++) { ck.tick(t, 18.0f, k); t += 1000; }
+      CHECK(!ck.relay() && ck.status() == ST_IDLE, "cold room in Cooling mode: OFF");
+      k.dir = DIR_HEAT;
+      for (int i = 0; i < 600; i++) { ck.tick(t, 18.0f, k); t += 1000; }
+      CHECK(ck.boiler() && ck.relay() && ck.flow_setpoint(tmin, tmax) > tmin && ck.status() == ST_HEATING, "back to Heating: the boiler heats");
+      k.dir = DIR_COOL;
+      ck.tick(t, 18.0f, k);
+      t += 1000;
+      CHECK(!ck.boiler() && ck.flow_setpoint(tmin, tmax) == 0.0f, "to Cooling: boiler off at once, whatever the minimum ON time");
+      CHECK(ck.start_autotune(t, k, 0.2f, RULE_TYREUS_LUYBEN, true) == nullptr, "auto-tune in Cooling mode, with the relay and MQTT");
     }
-    // relay output: the same settings without analog stay hysteresis
+    // relay output: the same settings without OpenTherm stay hysteresis
     Settings h = s;
-    h.analog = false;
+    h.opentherm = false;
     Controller c2;
     c2.tick(now, 18.0f, h);
     CHECK(!c2.pid_active(), "without OpenTherm the selected algorithm is kept");
-    CHECK(std::string(output_key(OUT_OPENTHERM)) == "opentherm" && route_opentherm(OUT_OPENTHERM) &&
-          !route_relay(OUT_OPENTHERM) && !route_mqtt(OUT_OPENTHERM), "OpenTherm route");
-    ControlProfile pr;
-    pr.output = OUT_OPENTHERM;
-    ControlProfile back;
-    CHECK(parse_profile(format_profile(pr), back) && back.output == OUT_OPENTHERM, "profile keeps the OpenTherm output");
     // link state
     CHECK(ot_link(false, 100000, 0, false) == OT_UNUSED, "link: unused");
     CHECK(ot_link(false, 100000, 95000, false) == OT_CONNECTED_UNUSED, "link: connected but unused");
@@ -702,7 +731,90 @@ int main() {
           "silent exactly when the link shows no response");
   }
 
-  printf("\n15) single-colour LED patterns (Shelly)\n");
+  printf("\n15) relay threshold with the modulating outputs\n");
+  {
+    // relay state for a constant PID output: P only, output = kp * error
+    auto level = [](Controller &c, Settings s, uint32_t &now, float percent) {
+      s.kp = 1.0f;
+      s.ki = s.kd = 0;
+      s.min_on_ms = s.min_off_ms = 0;
+      s.setpoint = 20.0f;
+      for (int i = 0; i < 30; i++) { c.tick(now, 20.0f - percent / 100.0f, s); now += 1000; }
+      return c.relay();
+    };
+    for (int out = 1; out < 4; out++) {  // OpenTherm, TRV, both
+      Settings s;
+      s.enabled = true;
+      s.opentherm = out & 1;
+      s.trv = out & 2;
+      s.relay_threshold = 30;
+      Controller c;
+      uint32_t now = 1000;
+      c.begin(now);
+      CHECK(!level(c, s, now, 0) && !level(c, s, now, 29), "outputs %d: below 30 %% the relay stays OFF", out);
+      CHECK(c.boiler() == s.opentherm && c.active() == s.opentherm && c.status() == (s.opentherm ? ST_HEATING : ST_IDLE),
+            "outputs %d: below the threshold only OpenTherm works", out);
+      CHECK(level(c, s, now, 30) && level(c, s, now, 26), "outputs %d: ON at 30 %%, still ON at 26 %%", out);
+      CHECK(!level(c, s, now, 25) && !level(c, s, now, 29), "outputs %d: OFF at 25 %%, until 30 %% again", out);
+      CHECK(level(c, s, now, 100), "outputs %d: full output", out);
+      s.relay_threshold = 100;
+      CHECK(!level(c, s, now, 94) && !level(c, s, now, 99) && level(c, s, now, 100), "outputs %d: threshold 100 %%", out);
+      for (int t : {0, 1}) {
+        s.relay_threshold = t;
+        level(c, s, now, 0);
+        CHECK(!c.relay() && level(c, s, now, 1.5f) && level(c, s, now, 0.5f) && !level(c, s, now, 0), "outputs %d: threshold %d = any request", out, t);
+      }
+      s.relay_threshold = 3;
+      CHECK(!level(c, s, now, 2) && level(c, s, now, 3) && level(c, s, now, 0.5f) && !level(c, s, now, 0), "outputs %d: threshold 3 %%", out);
+      c.tick(now, NAN, s);
+      CHECK(!c.active(), "outputs %d: fault, everything OFF at once", out);
+    }
+    {  // neither OpenTherm nor TRV: pulses of the PID or hysteresis, the threshold is ignored
+      Settings s;
+      s.enabled = true;
+      s.algo = ALGO_PID;
+      s.setpoint = 20.0f;
+      s.ki = 0;
+      s.kp = 1.0f;
+      s.min_on_ms = s.min_off_ms = 0;
+      s.relay_threshold = 90;
+      Controller c;
+      uint32_t now = 1000;
+      c.begin(now);
+      int on = 0;
+      for (int i = 0; i < 6000; i++) { c.tick(now, 19.7f, s); on += c.relay(); now += 1000; }
+      CHECK(std::abs(on - 1800) < 40, "PID without OpenTherm and TRV: 30 %% of the time ON (%d s of 6000)", on);
+      CHECK(!c.boiler() && c.flow_setpoint(30, 60) == 0, "no OpenTherm: no flow setpoint");
+      s.algo = ALGO_HYSTERESIS;
+      c.tick(now, 19.7f, s);
+      CHECK(c.relay() && !c.pid_active(), "hysteresis: ON below the band");
+    }
+    // a sensor with 0.1 degC steps and a day of slow outside temperature: few switches
+    Settings s;
+    s.enabled = s.opentherm = true;
+    s.setpoint = 20.0f;
+    s.relay_threshold = 35;
+    Controller c;
+    uint32_t now = 1000, sw = 0;
+    c.begin(now);
+    double T = 20, heat = 800;
+    bool last = false;
+    unsigned rnd = 1;
+    for (long i = 0; i < 86400L * 4; i++, now += 1000) {
+      const double tout = 8 + 4 * std::sin(2 * M_PI * i / 86400.0);
+      rnd = rnd * 1103515245u + 12345u;
+      const double noise = (((rnd >> 16) & 1023) / 1023.0 - 0.5) * 0.04;
+      c.tick(now, (float) (std::round((T + noise) * 10) / 10), s);
+      heat += (c.heat_output() * 3000 - heat) / 900.0;
+      T += (heat + 200 - 100 * (T - tout)) / 8e6;
+      if (i > 86400 && c.relay() != last) sw++;
+      last = c.relay();
+    }
+    printf("relay switches with the threshold at 35 %%: %u in 3 days\n", (unsigned) sw);
+    CHECK(sw >= 2 && sw <= 15, "the band below the threshold keeps the relay quiet (%u switches)", (unsigned) sw);
+  }
+
+  printf("\n16) single-colour LED patterns (Shelly)\n");
   {
     auto on_ms = [](const LedInputs &in, uint32_t from, uint32_t len) {
       uint32_t n = 0;

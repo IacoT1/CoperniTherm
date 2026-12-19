@@ -68,7 +68,7 @@ try:
         # OpenTherm boiler card, with the output set to OpenTherm and a boiler that answers
         page.goto(BASE + "/#settings")
         time.sleep(1.0)
-        page.locator(".field:has(.fl:text-is('Output')) select").select_option("OpenTherm")
+        page.locator(".field:has(.fl:text-is('OpenTherm')) .toggle").click()
         for k, v in (("text_sensor/opentherm_status", "Connected, flame on"), ("sensor/flow_setpoint", 44.5),
                      ("sensor/boiler_flow_temperature", 43.8), ("sensor/boiler_return_temperature", 35.2),
                      ("sensor/boiler_modulation", 37), ("binary_sensor/boiler_flame", True),
@@ -76,6 +76,8 @@ try:
             server_set(k, v)
         time.sleep(1.0)
         page.locator(".card:has(h2:text-is('OpenTherm boiler'))").screenshot(path=f"{OUT}/opentherm.png")
+        page.set_viewport_size({"width": 1180, "height": 1100})  # taller than the cards: no page header over it
+        time.sleep(0.5)
         page.locator(".card:has(h2:text-is('MQTT server'))").screenshot(path=f"{OUT}/mqtt_server.png")
         # zones, as seen on the thermostat of the boiler
         for k, v in (("switch/zone_control", True), ("switch/own_room_is_a_zone", False),
@@ -83,11 +85,10 @@ try:
                      ("text_sensor/zones", "Living room|on|42|20.4|21.0|12;Kitchen|on|18|19.8|20.0|25;"
                       "Bedroom|off|0|18.6|18.5|4;Bathroom|off|0|22.1|22.0|19")):
             server_set(k, v)
-        page.set_viewport_size({"width": 1180, "height": 1100})  # taller than the card: no page header over it
         time.sleep(1.0)
         page.locator(".card:has(h2:text-is('Zones'))").screenshot(path=f"{OUT}/zones.png")
         server_set("switch/zone_control", False)
-        page.locator(".field:has(.fl:text-is('Output')) select").select_option("Relay + MQTT")
+        page.locator(".field:has(.fl:text-is('OpenTherm')) .toggle").click()
         ctx.close()
 
         # phone, light

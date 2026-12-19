@@ -1,8 +1,9 @@
 // Host harness of tstat_broker.h: runs the broker on real sockets and takes
 // commands on stdin (used by broker_test.py):
 //   config <enabled 0|1> <port> <username|-> <password|->
-//   inject <topic> <retain 0|1> <payload...>
-//   status            -> "STATUS <running> <port> <clients> <retained> | <status> | <client list>"
+//   inject <topic> <payload...>
+//   memory <bytes>    -> free RAM seen by the broker (on the device: the real one)
+//   status            -> "STATUS <running> <port> <clients> | <status> | <client list>"
 //   quit
 #include <chrono>
 #include <cstdarg>
@@ -38,7 +39,7 @@ void vTaskDelete(TaskHandle_t) {}
 
 int main(int argc, char **argv) {
   auto &b = tstat::broker();
-  b.set_max_clients(argc > 1 ? atoi(argv[1]) : 16);
+  b.set_max_clients(argc > 1 ? atoi(argv[1]) : 32);
   b.set_network_ready(true);
   std::string line;
   while (std::getline(std::cin, line)) {
@@ -58,15 +59,19 @@ int main(int argc, char **argv) {
       std::cout << "OK" << std::endl;
     } else if (cmd == "inject") {
       std::string topic;
-      int retain = 0;
-      in >> topic >> retain;
+      in >> topic;
       std::string payload;
       std::getline(in, payload);
       if (!payload.empty() && payload[0] == ' ') payload.erase(0, 1);
-      std::cout << (b.publish(topic, payload, retain != 0) ? "OK" : "FAIL") << std::endl;
+      std::cout << (b.publish(topic, payload) ? "OK" : "FAIL") << std::endl;
+    } else if (cmd == "memory") {
+      size_t n = 0;
+      in >> n;
+      tstat::test_free_memory().store(n);
+      std::cout << "OK" << std::endl;
     } else if (cmd == "status") {
-      std::cout << "STATUS " << (b.running() ? 1 : 0) << " " << b.port() << " " << b.clients() << " "
-                << b.retained_count() << " | " << b.status() << " | " << b.client_list() << std::endl;
+      std::cout << "STATUS " << (b.running() ? 1 : 0) << " " << b.port() << " " << b.clients()
+                << " | " << b.status() << " | " << b.client_list() << std::endl;
     } else if (cmd == "quit") {
       break;
     }

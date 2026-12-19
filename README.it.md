@@ -6,8 +6,8 @@ Firmware ESPHome per un termostato smart, in quattro versioni che condividono We
 |---|---|---|
 | **Smart Thermostat** | `smart-thermostat.yaml` | ESP32-S3FH4R2 (es. Waveshare ESP32-S3-Zero), 4 MB flash / 2 MB PSRAM, LED WS2812 |
 | **Thermostat-M5** | `thermostat-m5.yaml` | M5Stack AtomS3 Lite C124 (ESP32-S3FN8), 8 MB flash, senza PSRAM, LED WS2812 |
-| **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), relè a contatto pulito, ingresso SW, NTC interno, LED rosso |
-| **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), relè a contatto pulito, ingresso SW, LED |
+| **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), relè a contatto pulito, ingresso SW, NTC interno, LED rosso; ENV III con l'[adattatore OpenTherm](hardware/opentherm-adapter-shelly1/) v2.0 |
+| **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), relè a contatto pulito, ingresso SW, LED; ENV III con l'[adattatore OpenTherm](hardware/opentherm-adapter-shelly1/) v2.0 |
 
 Le versioni ESP32-S3 e M5 usano come sensore locale l'**ENV III** di M5Stack (U001-C); sulle Shelly è facoltativo, sul connettore Grove della [scheda adattatore OpenTherm](hardware/opentherm-adapter-shelly1/) v2.0. Tutte le versioni possono prendere la temperatura anche da MQTT o da un gateway **Ecowitt**.
 
@@ -26,7 +26,7 @@ Sviluppato con l'AI (Claude).
 - **WebUI** nel firmware: pagine *Home*, *Schedule* e *Settings*, log in tempo reale, aggiornamento del firmware, login facoltativo.
 - **Temperatura** dall'ENV III, da MQTT (JSON) o da un gateway Ecowitt, con ritorno automatico al sensore locale.
 - **Regolazione**: isteresi o **PID** con auto-tune, riscaldamento o raffrescamento, tre **profili di regolazione** (pompa di calore, caldaia, personalizzato).
-- **Uscite**: relè (anche invertito, per valvole di zona normalmente aperte), MQTT oppure **OpenTherm** per le caldaie modulanti.
+- **Uscite**: relè (anche invertito, per valvole di zona normalmente aperte) e **OpenTherm** per le caldaie modulanti, da soli o insieme; la richiesta è sempre su MQTT.
 - **Programma settimanale**, un setpoint per ogni ora.
 - **Controllo a zone**: un termostato per stanza, e la caldaia funziona solo mentre almeno una stanza chiede calore.
 - **Server MQTT integrato** per le case senza broker (multizona).
@@ -40,7 +40,7 @@ Tutti i dettagli: [Funzioni](docs/it/features.md).
 1. Copia la cartella nella directory di configurazione di ESPHome e crea `secrets.yaml` da `secrets.yaml.example` (non pubblicarlo mai).
 2. Primo flash via USB, per esempio `esphome run smart-thermostat.yaml` (le Shelly richiedono qualche attenzione: [Hardware](docs/it/hardware.md)). Gli aggiornamenti successivi passano dal WiFi.
 3. Collegati all'hotspot aperto del termostato (per esempio `smart-thermostat-xxxxxx`) e scegli la tua rete WiFi nella pagina che si apre.
-4. Apri la WebUI (`http://smart-thermostat-xxxxxx.local` o l'indirizzo IP): scegli la sorgente di temperatura e, nel profilo di regolazione, l'uscita.
+4. Apri la WebUI (`http://smart-thermostat-xxxxxx.local` o l'indirizzo IP): scegli la sorgente di temperatura e, nel profilo di regolazione, le uscite.
 5. Accendi il termostato con il pulsante *Thermostat* della pagina Home.
 
 Passo per passo: [Installazione e configurazione](docs/it/install.md).

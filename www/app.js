@@ -22,7 +22,7 @@
     spMode: 'select/setpoint_mode', schedStatus: 'text_sensor/schedule_status', schedSp: 'sensor/schedule_setpoint',
     timeStatus: 'text_sensor/time_status', devTime: 'text_sensor/device_time', ntp: 'text/ntp_server', tz: 'text/time_zone',
     swIn: 'binary_sensor/switch_input', swMode: 'select/switch_input_mode',
-    pidOut: 'sensor/pid_output', rssi: 'sensor/wifi_signal', uptime: 'sensor/uptime',
+    pidOut: 'sensor/pid_output', rssi: 'sensor/wifi_signal', uptime: 'sensor/uptime', memFree: 'sensor/free_memory', memLow: 'sensor/lowest_free_memory',
     relay: 'binary_sensor/relay', outActive: 'binary_sensor/output_active', fault: 'binary_sensor/sensor_fault', mqConn: 'binary_sensor/mqtt_connected',
     status: 'text_sensor/status', active: 'text_sensor/active_sensor', tune: 'text_sensor/autotune_status',
     presSrc: 'text_sensor/pressure_source',
@@ -30,7 +30,6 @@
     ip: 'text_sensor/ip_address', ssid: 'text_sensor/wifi_ssid', mac: 'text_sensor/mac_address',
     ver: 'text_sensor/esphome_version', fwVer: 'text_sensor/firmware_version',
     enabled: 'switch/thermostat', mqEnabled: 'switch/mqtt_enabled', mqVerify: 'switch/mqtt_verify_hostname',
-    mqRetain: 'switch/mqtt_retain',
     srvOn: 'switch/mqtt_server', srvPort: 'number/mqtt_server_port', srvUser: 'text/mqtt_server_username',
     srvPass: 'text/mqtt_server_password', srvStatus: 'text_sensor/mqtt_server_status', srvClients: 'text_sensor/mqtt_server_clients',
     relayInv: 'switch/relay_inverted',
@@ -61,7 +60,8 @@
     mqTOff: 'number/mqtt_temperature_offset', mqHOff: 'number/mqtt_humidity_offset',
     mqPort: 'number/mqtt_port', mqInterval: 'number/mqtt_publish_interval',
     mode: 'select/operating_mode', algo: 'select/control_algorithm', source: 'select/temperature_source',
-    profile: 'select/control_profile', output: 'select/output',
+    profile: 'select/control_profile',
+    outRelay: 'switch/relay_output', outOt: 'switch/opentherm_output', relayThr: 'number/relay_threshold',
     rule: 'select/autotune_rule', security: 'select/mqtt_security',
     broker: 'text/mqtt_broker', user: 'text/mqtt_username', pass: 'text/mqtt_password',
     clientId: 'text/mqtt_client_id', prefix: 'text/mqtt_topic_prefix', topicName: 'text/mqtt_topic_name', sensTopic: 'text/mqtt_sensor_topic',
@@ -78,7 +78,7 @@
   fb(K.minOn, 0, 1800, 10, 's'); fb(K.minOff, 0, 1800, 10, 's'); fb(K.mqTimeout, 30, 3600, 10, 's');
   fb(K.shtTOff, -10, 10, 0.1, DEG + 'C'); fb(K.shtHOff, -30, 30, 0.1, '%');
   fb(K.mqTOff, -10, 10, 0.1, DEG + 'C'); fb(K.mqHOff, -30, 30, 0.1, '%');
-  fb(K.mqPort, 1, 65535, 1, ''); fb(K.tuneRise, 1, 24, 1, 'h'); fb(K.tuneFall, 1, 24, 1, 'h'); fb(K.tuneCyc, 1, 5, 1, ''); fb(K.mqInterval, 5, 3600, 5, 's'); fb(K.ecoHttpPort, 1, 65535, 1, ''); fb(K.srvPort, 1, 65535, 1, ''); fb(K.zValve, 0, 600, 10, 's'); fb(K.flowMin, 10, 80, 1, DEG + 'C'); fb(K.flowMax, 20, 90, 1, DEG + 'C');
+  fb(K.mqPort, 1, 65535, 1, ''); fb(K.tuneRise, 1, 24, 1, 'h'); fb(K.tuneFall, 1, 24, 1, 'h'); fb(K.tuneCyc, 1, 5, 1, ''); fb(K.mqInterval, 5, 3600, 5, 's'); fb(K.ecoHttpPort, 1, 65535, 1, ''); fb(K.srvPort, 1, 65535, 1, ''); fb(K.zValve, 0, 600, 10, 's'); fb(K.relayThr, 0, 100, 1, '%'); fb(K.flowMin, 10, 80, 1, DEG + 'C'); fb(K.flowMax, 20, 90, 1, DEG + 'C');
   fb(K.otMember, 0, 255, 1, ''); fb(K.otFlags, 0, 255, 1, ''); fb(K.otMaxMod, 0, 100, 1, '%');
   var FB_OPTIONS = {};
   FB_OPTIONS[K.mode] = ['Heating', 'Cooling'];
@@ -89,7 +89,6 @@
   var SCHED = DAYS.map(function (d) { return 'text/schedule_' + d.toLowerCase(); });
   FB_OPTIONS[K.algo] = ['Hysteresis', 'PID'];
   FB_OPTIONS[K.profile] = ['Heat pump', 'Boiler', 'Custom'];
-  FB_OPTIONS[K.output] = ['Relay', 'MQTT', 'Relay + MQTT', 'OpenTherm'];
   FB_OPTIONS[K.source] = ['ENV III (SHT30 + QMP6988)', 'MQTT (JSON)', 'Ecowitt'];
   FB_OPTIONS[K.ecoSensor] = ['Gateway (tempinf)', 'External CH1 (temp1f)', 'External CH2 (temp2f)', 'External CH3 (temp3f)',
     'External CH4 (temp4f)', 'External CH5 (temp5f)', 'External CH6 (temp6f)', 'External CH7 (temp7f)',
@@ -518,13 +517,10 @@
     });
   }
 
-  // controller output (heating / cooling requested), whichever output the profile uses
+  // at least one output of the active profile is working
   function outOn() { var o = bool(K.outActive); return o === undefined ? bool(K.relay) : o; }
-  function routeText() {
-    var o = str(K.output);
-    return o === 'MQTT' ? 'MQTT only' : (o === 'Relay' ? 'relay only' : (o === 'OpenTherm' ? 'OpenTherm' : (o ? 'relay + MQTT' : '')));
-  }
-  function isOt() { return str(K.output) === 'OpenTherm'; }
+  function useRelay() { return bool(K.outRelay) !== false; }
+  function isOt() { return bool(K.outOt) === true; }
   // PID with time-proportioning of the relay (not OpenTherm): usable output in % of the cycle,
   // as in the firmware (cycle at least 10 s; pulse >= minimum on, pause >= minimum off)
   function pwmUsed() { return str(K.algo) === 'PID' && !isOt(); }
@@ -671,7 +667,7 @@
     var banners = h('div', { class: 'banners' });
     page.appendChild(banners);
     watch([K.fault, K.active, K.status, K.tune, K.mqStatus, K.mqEnabled, K.enabled, K.overheat, K.devT, K.shtT, K.source, K.srvOn, K.srvStatus,
-      K.output, K.otStatus, K.otFault, K.otNotice, K.mode, K.zCtl, K.zOwn, K.zList, '_conn'], function () {
+      K.outOt, K.otStatus, K.otFault, K.otNotice, K.zCtl, K.zOwn, K.zList, '_conn'], function () {
       banners.innerHTML = '';
       function b(kind, icon, title, text) {
         banners.appendChild(h('div', { class: 'banner ' + kind, html: svg(icon) }, h('div', null, h('b', { text: title }), text)));
@@ -704,8 +700,6 @@
         'The boiler does not answer on the OpenTherm line: check the adapter and its two wires to the boiler.');
       if (isOt() && bool(K.otFault) && !otSilent()) b('fault', 'flame', 'Boiler fault', 'The boiler reports a fault: see its display.');
       if (isOt() && str(K.otNotice)) b('info', 'flame', 'OpenTherm notice', str(K.otNotice));
-      if (isOt() && str(K.mode) === 'Cooling') b('info', 'flame', 'OpenTherm heats only',
-        'In Cooling mode the boiler gets no heat request: choose Heating, or another output.');
     });
 
     var hero = h('div', { class: 'hero' });
@@ -791,18 +785,19 @@
       return t;
     }
     var tiles = h('div', { class: 'tiles' },
-      tile('bolt', 'Output', [K.relay, K.outActive, K.mode, K.output, K.relayInv, K.otSet, K.otFlame, K.otStatus], function (v, sub) {
-        var b = outOn(), rt = routeText();
+      tile('bolt', 'Output', [K.relay, K.outActive, K.mode, K.outRelay, K.outOt, K.relayInv, K.otSet, K.otFlame, K.otStatus], function (v, sub) {
+        var b = outOn(), cool = str(K.mode) === 'Cooling', inv = bool(K.relayInv) && useRelay() ? ' (inverted)' : '';
         v.textContent = b === undefined ? '--' : (b ? 'ON' : 'OFF');
         v.classList.toggle('on', !!b);
-        if (isOt()) {  // OpenTherm: flow setpoint sent to the boiler
+        if (isOt() && !cool) {  // OpenTherm: flow setpoint sent to the boiler; the relay has its threshold
           var f = num(K.otSet);
           sub.textContent = 'OpenTherm \u00b7 ' + (b && f > 0 ? 'flow ' + f.toFixed(1) + ' ' + DEG + 'C' : 'heating off') +
-            (bool(K.otFlame) && !otSilent() ? ' \u00b7 flame on' : '');
+            (bool(K.otFlame) && !otSilent() ? ' \u00b7 flame on' : '') +
+            (useRelay() ? ' \u00b7 ' + (bool(K.relay) ? 'relay on' : 'relay off') + inv : '');
           return;
         }
-        sub.textContent = (b ? (str(K.mode) === 'Cooling' ? 'cooling active' : 'heating active') : 'output off') + (rt ? ' \u00b7 ' + rt : '') +
-          (bool(K.relayInv) && str(K.output) !== 'MQTT' ? ' (inverted)' : '');
+        sub.textContent = (b ? (cool ? 'cooling active' : 'heating active') : 'output off') + ' \u00b7 ' +
+          (useRelay() ? 'relay + MQTT' : 'MQTT only') + inv;
       }),
       tile('sensor', 'Sensor', [K.active, K.source, K.ecoSensor], function (v, sub) {
         var a = str(K.active) || '--';
@@ -1002,28 +997,31 @@
     page.appendChild(grid);
 
     // ---- thermostat
-    var c1 = card('thermo', 'Thermostat', 'Control profile, output, operating mode and control algorithm.');
+    var c1 = card('thermo', 'Thermostat', 'Control profile, outputs, operating mode and control algorithm.');
     c1.appendChild(h('div', { class: 'fields' },
       selectField(K.profile, 'Control profile', 'Each profile keeps its own algorithm, hysteresis, minimum times, PID values, ' +
-        'auto-tune options and output: choosing a profile loads them, and every change is saved in the active profile. ' +
-        'Factory values: <b>Heat pump</b> long minimum times, MQTT output; <b>Boiler</b> relay output; <b>Custom</b> relay + MQTT. ' +
+        'auto-tune options and outputs: choosing a profile loads them, and every change is saved in the active profile. ' +
+        'Factory values: <b>Heat pump</b> long minimum times, relay off (the heat pump is driven over MQTT); <b>Boiler</b> and <b>Custom</b> relay on. ' +
         'Switching stops a running auto-tune.'),
-      selectField(K.output, 'Output', 'Where the heating / cooling request goes: <b>Relay</b> only, <b>MQTT</b> only ' +
-        '(<code>relay</code> topic, the relay stays open), both, or <b>OpenTherm</b>: a modulating boiler gets the flow temperature ' +
-        'computed by the PID (OpenTherm adapter required). Saved in the active profile.'),
+      switchField(K.outRelay, 'Relay', 'The relay follows the heating / cooling request. Relay on or off, the request is always published ' +
+        'on MQTT too (<code>relay</code> topic).'),
+      onlyIf(switchField(K.outOt, 'OpenTherm', 'A modulating boiler gets the flow temperature computed by the PID (OpenTherm adapter required). ' +
+        'In <b>Cooling</b> mode the boiler stays off; the relay and MQTT follow the request.'), K.outOt),
+      onlyIf(numberField(K.relayThr, 'Relay threshold', 'PID output from which the relay switches on; it switches off 5 points below. ' +
+        '0 = any request. It applies to the <code>relay</code> topic and to the heat request of a zone too.'), [K.outOt, K.relayThr], function () { return isOt() && has(K.relayThr); }),
       onlyIf(numberField(K.flowMin, 'Flow temperature minimum', 'OpenTherm: flow temperature at 0 % PID output. ' +
-        'Below this the boiler is not worth running.'), [K.output, K.flowMin], function () { return isOt() && has(K.flowMin); }),
+        'Below this the boiler is not worth running.'), [K.outOt, K.flowMin], function () { return isOt() && has(K.flowMin); }),
       onlyIf(numberField(K.flowMax, 'Flow temperature maximum', 'OpenTherm: flow temperature at 100 % PID output and during the auto-tune. ' +
-        'About 40 ' + DEG + 'C for floor heating, 60\u201370 ' + DEG + 'C for radiators.'), [K.output, K.flowMax], function () { return isOt() && has(K.flowMax); }),
+        'About 40 ' + DEG + 'C for floor heating, 60\u201370 ' + DEG + 'C for radiators.'), [K.outOt, K.flowMax], function () { return isOt() && has(K.flowMax); }),
       onlyIf(switchField(K.relayInv, 'Inverted relay', '<b>Off</b>: the contact closes when heating / cooling is requested. ' +
         '<b>On</b>: the contact opens on request, for normally-open zone valves (closed when powered) or a normally-closed wiring. ' +
         'Same for every profile; faults, boot and updates leave the output in its \u201cno request\u201d state. ' +
         'Output and Relay always show the request, not the contact.'), K.relayInv),
-      selectField(K.mode, 'Operating mode', '<b>Heating</b>: output ON when below the setpoint. <b>Cooling</b>: output ON when above the setpoint. ' +
-        'The <b>OpenTherm</b> output only heats.'),
-      selectField(K.algo, 'Control algorithm', 'Hysteresis (on/off) or PID with time-proportioning of the relay. ' +
-        'With the <b>OpenTherm</b> output the PID is always used.'),
-      numberField(K.hyst, 'Hysteresis', 'Total switching band centred on the setpoint (heating: ON at setpoint \u2212 H/2, OFF at setpoint + H/2).'),
+      selectField(K.mode, 'Operating mode', '<b>Heating</b>: output ON when below the setpoint. <b>Cooling</b>: output ON when above the setpoint.'),
+      onlyIf(selectField(K.algo, 'Control algorithm', 'Hysteresis (on/off) or PID with time-proportioning of the relay.'), [K.algo, K.outOt], function () { return !isOt(); }),
+      onlyIf(readout([K.algo], 'Control algorithm', function () { return 'PID'; }, 'OpenTherm always uses the PID.'), [K.algo, K.outOt], isOt),
+      onlyIf(numberField(K.hyst, 'Hysteresis', 'Total switching band centred on the setpoint (heating: ON at setpoint \u2212 H/2, OFF at setpoint + H/2).'),
+        [K.algo, K.outOt], function () { return str(K.algo) !== 'PID' && !isOt(); }),
       numberField(K.minOn, 'Minimum on time', 'Anti short-cycle protection: the output stays ON at least this long (not applied on faults).'),
       numberField(K.minOff, 'Minimum off time', 'The output stays OFF at least this long before switching on again (also after boot).'),
       numberField(K.spMax, 'Setpoint maximum', 'Upper limit of the setpoint and of the weekly program: 35 ' + DEG + 'C for rooms, ' +
@@ -1053,7 +1051,8 @@
       numberField(K.kp, 'Kp (proportional)'),
       numberField(K.ki, 'Ki (integral)'),
       numberField(K.kd, 'Kd (derivative)'),
-      numberField(K.cycle, 'PID cycle time', 'Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle). Not used with OpenTherm.'),
+      onlyIf(numberField(K.cycle, 'PID cycle time', 'Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle).'),
+        [K.algo, K.outOt], pwmUsed),
       onlyIf(readout([K.cycle, K.minOn, K.minOff], 'Usable output', function () {
         var r = pwmRange();
         if (!r) return null;
@@ -1062,10 +1061,10 @@
         return r.lo.toFixed(0) + '\u2013' + r.hi.toFixed(0) + ' %';
       }, 'With the minimum on / off times of the Thermostat card: a pulse shorter than the minimum on time is skipped, ' +
         'a pause shorter than the minimum off time keeps the output on. Below this range the output stays off, above it stays on for the whole cycle.'),
-        [K.algo, K.output, K.cycle, K.minOn, K.minOff], pwmUsed),
+        [K.algo, K.outOt, K.cycle, K.minOn, K.minOff], pwmUsed),
       onlyIf(h('div', { class: 'note warn', html: svg('alert') + '<span>With these minimum times the PID can only switch the output on or off for the whole cycle. ' +
         'Use a cycle time of at least three times <i>minimum on + minimum off</i>, or shorter minimum times.</span>' }),
-        [K.algo, K.output, K.cycle, K.minOn, K.minOff], function () { var r = pwmRange(); return pwmUsed() && !!r && r.lo > r.hi - 0.05; }),
+        [K.algo, K.outOt, K.cycle, K.minOn, K.minOff], function () { var r = pwmRange(); return pwmUsed() && !!r && r.lo > r.hi - 0.05; }),
       readout([K.pidOut], 'PID output', function () { var u = num(K.pidOut); return isNaN(u) ? 'inactive' : u.toFixed(1) + ' %'; })));
     c2.appendChild(h('div', { class: 'sub-title', text: 'Auto-tune (relay method)' }));
     c2.appendChild(h('div', { class: 'fields' },
@@ -1177,11 +1176,8 @@
       textField(K.prefix, 'Topic prefix', 'Root of the topics, with one or more levels: the same on all the thermostats of one heating system. ' +
         'Empty = <code>copernitherm</code>.', 'copernitherm'),
       textField(K.topicName, 'Topic name', 'This thermostat, after the prefix. Empty = device name.', 'automatic'),
-      numberField(K.mqInterval, 'Publish interval', 'Periodic publication of <code>/state</code>. The single topics ' +
-        '(<code>/relay</code>, <code>/temperature</code>, \u2026) are published once per change, and all of them again at every connection.'),
-      onlyIf(switchField(K.mqRetain, 'Retained messages', '<b>On</b>: state, config and status topics carry the retain flag (the broker keeps the last value for new subscribers). ' +
-        '<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained. ' +
-        'With the <b>MQTT server</b> of a thermostat and more than 4 thermostats, switch it off on all of them: its memory for retained messages is small.'), K.mqRetain),
+      numberField(K.mqInterval, 'Publish interval', '<code>/state</code>, <code>/status</code> and the single topics (<code>/relay</code>, <code>/temperature</code>, \u2026) ' +
+        'are published at every change and repeated at this interval. No message is retained by the broker.'),
       field('Status', null, [h('div', { class: 'readout' }, dotEl, ' ', stEl)])));
     c4.appendChild(h('div', { class: 'btns' }, button('Reconnect', 'restart', '', function () {
       press(K.mqReconnect).then(function () { toast('Reconnecting'); }, function (e) { toast(e.message, 'err'); });
@@ -1209,7 +1205,7 @@
     // ---- built-in MQTT server
     var c10 = card('net', 'MQTT server', 'A small MQTT broker built into the thermostat, for houses without one: enable it on <b>one</b> ' +
       'thermostat only. The Ecowitt gateway and the other thermostats connect to it; this thermostat connects to itself. ' +
-      'Messages are delivered at QoS 0; retained messages are kept in RAM until a restart (every thermostat publishes them again when it reconnects).');
+      'Messages are delivered at QoS 0, only to who is connected: the retain flag is ignored.');
     var sDot = h('span', { class: 'dot' }), sSt = h('span');
     watch([K.srvOn, K.srvStatus], function () {
       var st = str(K.srvStatus) || '';
@@ -1297,7 +1293,8 @@
       [K.zReq, K.zCtl], function () { return has(K.zReq) && !zoneCtl(); }));
     c13.appendChild(h('div', { class: 'sub-title', text: 'This thermostat drives the boiler' }));
     c13.appendChild(h('div', { class: 'fields' },
-      switchField(K.zCtl, 'Zone control', 'The output of this thermostat (relay, MQTT or OpenTherm) follows the requests of the zones. Only on the thermostat of the boiler.'),
+      switchField(K.zCtl, 'Zone control', 'The outputs of this thermostat follow the requests of the zones. Its own room can be a zone too, with the switch <b>Own room is a zone</b> that appears here. ' +
+        'Only on the thermostat of the boiler.'),
       onlyIf(switchField(K.zOwn, 'Own room is a zone', '<b>On</b>: its own room counts too, with its sensor and setpoint. <b>Off</b>: it only drives the boiler, and needs no sensor.'), [K.zOwn, K.zCtl], isCtl),
       onlyIf(numberField(K.zValve, 'Valve opening time', 'The boiler starts only after a zone has been asking for this long, so that its valve is open. ' +
         'Thermoelectric heads take about 3 minutes; 0 = no wait.'), [K.zValve, K.zCtl], isCtl),
@@ -1375,7 +1372,7 @@
         'Reported by the boiler (OpenTherm ID 3). OTGateway sends this code back when its Master member ID is 0.'), K.otBoilerMember),
       onlyIf(numberField(K.otMaxMod, 'Max modulation level', 'Highest burner power the boiler may use, in % (OpenTherm ID 14). ' +
         '<b>0</b> = not sent: the boiler keeps its own setting.'), K.otMaxMod)));
-    grid.appendChild(onlyIf(c11, [K.output, K.otStatus], function () { return has(K.otStatus) && isOt(); }));
+    grid.appendChild(onlyIf(c11, [K.outOt, K.otStatus], function () { return has(K.otStatus) && isOt(); }));
 
     // ---- schedule and clock
     var c9 = card('calendar', 'Schedule and clock', '<b>Manual</b>: the setpoint is set by hand. <b>Schedule</b>: the setpoint follows the ' +
@@ -1413,6 +1410,10 @@
     kvRow('Signal', [K.rssi], function () { var r = num(K.rssi); return isNaN(r) ? null : r.toFixed(0) + ' dBm'; });
     kvRow('MAC address', [K.mac], function () { return str(K.mac); });
     kvRow('Uptime', [K.uptime], function () { return fmtUptime(num(K.uptime)); });
+    kvRow('Free memory', [K.memFree, K.memLow], function () {
+      var f = num(K.memFree), l = num(K.memLow);
+      return isNaN(f) ? '--' : f.toFixed(0) + ' kB' + (isNaN(l) ? '' : ' (minimum ' + l.toFixed(0) + ' kB)');
+    });
     kvRow('Firmware', [K.fwVer, K.ver], function () {  // project version, then the ESPHome version
       var p = str(K.fwVer), e = str(K.ver);
       return p ? p + (e ? ' \u00b7 ESPHome ' + e : '') : e;
@@ -1460,13 +1461,13 @@
     var BK_PROFILES = ['heat_pump', 'boiler', 'custom'];         // order of the Control profile options
     var BK_TEXTS = [K.pdHp, K.pdBoiler, K.pdCustom];
     // per-profile values: written after choosing the profile (they go into it)
-    var BK_PROFILE = [K.output, K.algo, K.hyst, K.kp, K.ki, K.kd, K.cycle, K.minOn, K.minOff, K.rule, K.nb,
+    var BK_PROFILE = [K.outRelay, K.outOt, K.relayThr, K.algo, K.hyst, K.kp, K.ki, K.kd, K.cycle, K.minOn, K.minOff, K.rule, K.nb,
       K.tuneRise, K.tuneFall, K.tuneCyc];
     // everything else, in a safe order: limits before values, parameters before the switches that use them
     var BK_REGULAR = [K.spMax, K.sp].concat(SCHED, [K.spMode, K.ntp, K.tz, K.mode,
       K.source, K.mqTimeout, K.shtTOff, K.shtHOff, K.mqTOff, K.mqHOff, K.alt, K.slLocal, K.slMqtt, K.sensTopic,
       K.ecoTopic, K.ecoSensor, K.ecoPres, K.ecoHttpPort, K.ecoHttp,
-      K.broker, K.mqPort, K.user, K.security, K.mqVerify, K.clientId, K.prefix, K.topicName, K.mqInterval, K.mqRetain, K.mqEnabled,
+      K.broker, K.mqPort, K.user, K.security, K.mqVerify, K.clientId, K.prefix, K.topicName, K.mqInterval, K.mqEnabled,
       K.srvPort, K.srvUser, K.srvOn, K.zName, K.zReq, K.zValve, K.zOwn, K.zCtl, K.relayInv, K.flowMin, K.flowMax, K.otDisabling, K.otImmergas, K.otSummer, K.otSummerHeat, K.otDhwBlock,
       K.otCh2Always, K.otCh2Heat, K.otSyncMax, K.otMember, K.otFlags, K.otMaxMod,
       K.swMode, K.led, K.enabled]);
@@ -1588,6 +1589,13 @@
         var pp = st.prefix.replace(/^[\s\/]+|[\s\/]+$/g, ''), ps = pp.lastIndexOf('/');
         st.prefix = !pp ? (st.mqEnabled && bkBefore114(b.device) ? 'thermostat' : '') : (ps < 0 ? '/' : pp.slice(0, ps));
         st.topicName = pp.slice(ps + 1);
+      }
+      if (st.output && typeof st.output.i === 'number' && !('outRelay' in st)) {
+        // saved before v1.15.0, when one output was chosen from a list: relay, MQTT, both, OpenTherm
+        st = JSON.parse(JSON.stringify(st));
+        st.outRelay = st.output.i === 0 || st.output.i === 2;
+        st.outOt = st.output.i === 3;
+        st.relayThr = 0;
       }
       BK_REGULAR.forEach(function (k) { if (k !== K.enabled) add(k); });
       if (b.active_profile) {

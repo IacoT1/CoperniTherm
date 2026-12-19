@@ -40,7 +40,7 @@ Lo stesso termostato può comandare sorgenti molto diverse, ad esempio una pompa
 - algoritmo, isteresi, minimi ON/OFF;
 - Kp, Ki, Kd e ciclo PID;
 - opzioni dell'auto-tune (regola, banda, cicli, attese massime);
-- **uscita** (*Output*): **Relay** (solo il contatto del relè), **MQTT** (solo il topic `<base>/relay`, il relè resta aperto), **Relay + MQTT** oppure **OpenTherm** (temperatura di mandata a una caldaia modulante, il relè resta aperto; vedi [OpenTherm](opentherm.md#opentherm-caldaie-modulanti)).
+- **uscite**: *Relay*, *OpenTherm* e *Relay threshold*, vedi [Uscite](#uscite).
 
 I campi della WebUI e le entità di Home Assistant mostrano sempre il profilo attivo. Scegliendo un profilo se ne caricano i valori; ogni modifica, compreso il risultato dell'auto-tune, viene salvata nel profilo attivo. Il cambio di profilo azzera il PID e interrompe un auto-tune in corso. Setpoint, programma settimanale, sorgente di temperatura e tutto il resto sono comuni ai tre profili. Per preparare un profilo senza comandare l'impianto, sceglierlo con il termostato spento.
 
@@ -48,19 +48,46 @@ Valori di fabbrica:
 
 | | Heat pump | Boiler | Custom |
 |---|---|---|---|
-| Uscita | MQTT | Relay | Relay + MQTT |
+| Relè | spento (solo MQTT) | acceso | acceso |
 | Algoritmo, isteresi | isteresi 0,3 °C | isteresi 0,5 °C | isteresi 0,5 °C |
 | Minimi ON / OFF | 15 min / 15 min | 60 s / 60 s | 60 s / 60 s |
 | Ciclo PID | 60 min | 10 min | 10 min |
 | Auto-tune | 2 cicli, attese 8 h / 8 h | 3 cicli, attese 4 h / 4 h | 3 cicli, attese 4 h / 4 h |
 
-Kp 0,5 / Ki 0,0005 / Kd 0 e regola Tyreus-Luyben con banda 0,2 °C per tutti. **Dopo l'aggiornamento da una versione precedente** il profilo attivo è *Custom*, con le impostazioni già presenti e l'uscita relè + MQTT: il termostato funziona esattamente come prima, finché non si sceglie un altro profilo.
-
-Con l'uscita *Relay* il topic `<base>/relay` resta `OFF`: il campo `relay` (topic, `state` ed evento) indica sempre l'uscita MQTT, cioè il comando per Node-RED. In `<base>/state` ci sono anche `relay_output` (contatto del relè), `demand` (richiesta del regolatore, qualunque sia l'uscita), `profile` e `output`; `<base>/profile` li pubblica a ogni cambio. In Home Assistant *Relay* è il contatto, *Output active* la richiesta del regolatore.
+Kp 0,5 / Ki 0,0005 / Kd 0 e regola Tyreus-Luyben con banda 0,2 °C per tutti. **Dopo l'aggiornamento da una versione precedente** il profilo attivo è *Custom*, con le impostazioni già presenti: il termostato funziona esattamente come prima, finché non si sceglie un altro profilo.
 
 Da Node-RED basta `{"profile":"boiler"}` su `<base>/set`. In un messaggio con più chiavi `profile` e `setpoint_max` vengono applicati per primi: gli altri valori dello stesso messaggio finiscono quindi nel profilo indicato, ad esempio `{"profile":"heat_pump","hysteresis":0.4}`.
 
-Con più stanze e una sola caldaia, l'uscita del termostato della caldaia può seguire le richieste degli altri: vedi [Controllo a zone](zones.md).
+Con più stanze e una sola caldaia, le uscite del termostato della caldaia possono seguire le richieste degli altri: vedi [Controllo a zone](zones.md).
+
+## Uscite
+
+In *Settings → Thermostat*, salvate nel profilo di regolazione attivo. Si possono usare insieme.
+
+- **MQTT** è sempre attivo: la richiesta si pubblica su `<base>/relay`, qualunque sia la posizione degli interruttori qui sotto.
+- ***Relay*** (entità *Relay output*, chiave `relay_enabled`): il relè segue la richiesta. Spento: il contatto resta aperto (chiuso con il [relè invertito](#relè-invertito)).
+- ***OpenTherm*** (entità *OpenTherm output*, chiave `opentherm_enabled`): il PID invia la temperatura di mandata a una caldaia modulante, vedi [OpenTherm](opentherm.md#opentherm-caldaie-modulanti).
+
+| *OpenTherm* | Algoritmo | Relè e `<base>/relay` |
+|---|---|---|
+| spento | *Hysteresis* o *PID*, a scelta | isteresi attorno al setpoint, oppure impulsi del PID nel *PID cycle time* |
+| acceso | sempre PID | ON da *Relay threshold* in su |
+
+***Relay threshold*** (0–100 %, chiave `relay_threshold`, default 0), visibile con OpenTherm acceso: l'uscita del PID a partire dalla quale il relè si accende. Si spegne 5 punti più in basso, così un sensore a passi di 0,1 °C non lo fa scattare di continuo. 0 = qualsiasi richiesta (acceso dall'1 %, spento allo 0,2 %). Serve per ciò che deve funzionare solo con una richiesta consistente, come le ventole di un termosifone. La caldaia non ha soglia: scalda con qualsiasi richiesta. Spegnendo OpenTherm l'algoritmo resta PID e il relè torna agli impulsi.
+
+In *Cooling* il relè e MQTT seguono la richiesta di freddo, e OpenTherm tiene spento il riscaldamento della caldaia.
+
+In `<base>/state`: `relay` è la richiesta, `relay_output` il contatto del relè, `demand` è `ON` mentre lavora almeno un'uscita (con OpenTherm la caldaia può scaldare con il relè ancora sotto la sua soglia), `relay_enabled` e `opentherm_enabled` sono i due interruttori. In Home Assistant *Relay* è il contatto e *Output active* è `demand`.
+
+**Aggiornando dalla v1.14.0 o precedenti** l'elenco *Output* diventa i due interruttori, in tutti e tre i profili.
+
+| *Output* prima | *Relay* | *OpenTherm* |
+|---|---|---|
+| *Relay*, *Relay + MQTT* | acceso | spento |
+| *MQTT* | spento | spento |
+| *OpenTherm* | spento | acceso |
+
+Con *Relay* e *OpenTherm* il topic `<base>/relay` restava `OFF`; ora segue la richiesta. **Se un'automazione comanda un altro dispositivo da quel topic, per esempio una pompa di calore, controllala prima dell'aggiornamento**: il campo `profile` dice qual è il profilo di regolazione attivo. Il campo e la chiave `output` restano, con le parole di prima (`relay`, `mqtt`, `both`, `opentherm`); `relay` viene letto come `both`.
 
 ## Relè invertito
 

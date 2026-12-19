@@ -29,6 +29,10 @@ def server_set(key, value):
                                                   method="POST")).read()
 
 
+def post_is(entry, key, action):
+    return entry["matched"] == key and entry["path"].endswith(action)
+
+
 import urllib.parse  # noqa: E402
 
 with sync_playwright() as p:
@@ -58,11 +62,11 @@ with sync_playwright() as p:
     tiles = page.inner_text(".tiles")
     check("output" in tiles.lower() and "heating active \u00b7 relay + MQTT" in tiles, "output tile shows the route")
     check("Custom \u00b7 band" in tiles, "control tile shows the profile")
-    server_set("select/output", "MQTT")
+    server_set("switch/relay_output", False)
     server_set("binary_sensor/relay", False)
     time.sleep(0.5)
     check("heating active \u00b7 MQTT only" in page.inner_text(".tiles"), "MQTT only: output ON with the relay open")
-    server_set("select/output", "Relay + MQTT")
+    server_set("switch/relay_output", True)
     server_set("binary_sensor/relay", True)
     labels = page.locator(".dial-label").evaluate_all("els => els.map(e => e.textContent)")
     check(labels == ["5\u00b0", "35\u00b0"], f"dial range follows the setpoint maximum ({labels})")
@@ -157,13 +161,15 @@ with sync_playwright() as p:
     server_set("number/minimum_on_time", 900); server_set("number/minimum_off_time", 1200)
     time.sleep(0.5)
     check(rng.inner_text() == "only 0 or 100 %" and warn.is_visible(), "minimum times longer than the cycle: only 0 / 100 %")
-    server_set("select/output", "OpenTherm")
+    cyc = page.locator(".field:has(.fl:text-is('PID cycle time')) input")
+    check(cyc.is_visible(), "PID on the relay: cycle time shown")
+    server_set("switch/opentherm_output", True)
     time.sleep(0.5)
-    check(not rng.is_visible() and not warn.is_visible(), "no usable-output row with OpenTherm")
-    server_set("select/output", "Relay + MQTT")
+    check(not rng.is_visible() and not warn.is_visible() and not cyc.is_visible(), "no cycle time and usable-output row with OpenTherm")
+    server_set("switch/opentherm_output", False)
     server_set("select/control_algorithm", "Hysteresis")
     time.sleep(0.5)
-    check(not rng.is_visible() and not warn.is_visible(), "no usable-output row with hysteresis")
+    check(not rng.is_visible() and not warn.is_visible() and not cyc.is_visible(), "no cycle time and usable-output row with hysteresis")
     server_set("number/pid_cycle_time", 10); server_set("number/minimum_on_time", 60); server_set("number/minimum_off_time", 60)
     server_set("select/control_algorithm", "PID")
     prof = page.locator(".field:has(.fl:text-is('Control profile')) select")
@@ -172,11 +178,11 @@ with sync_playwright() as p:
     prof.select_option("Heat pump")
     time.sleep(0.6)
     check(any(l["params"].get("option") == "Heat pump" and l["matched"] for l in server_log()), "profile POST Heat pump")
-    outsel = page.locator(".field:has(.fl:text-is('Output')) select")
-    check(outsel.evaluate("s => Array.from(s.options).map(o => o.value).join('|')") == "Relay|MQTT|Relay + MQTT|OpenTherm", "four outputs")
-    outsel.select_option("MQTT")
+    check(page.locator(".field:has(.fl:text-is('Output'))").count() == 0 and page.locator(".field:has(.fl:text-is('TRV'))").count() == 0,
+          "no list of outputs, no TRV switch yet")
+    page.locator(".field:has(.fl:text-is('Relay')) .toggle").click()
     time.sleep(0.6)
-    check(any(l["params"].get("option") == "MQTT" and l["matched"] for l in server_log()), "output POST MQTT")
+    check(any(post_is(l, "switch/relay_output", "turn_off") for l in server_log()), "relay turn_off POST")
     spm = page.locator(".field:has(.fl:text-is('Setpoint maximum')) input")
     check(spm.input_value() == "35", "setpoint maximum loaded")
     spm.fill("45"); spm.press("Enter"); time.sleep(0.6)
@@ -275,9 +281,7 @@ with sync_playwright() as p:
     import re as _re
     first = page.locator(".logbox > div").first.inner_text()
     check(_re.match(r"^\d\d:\d\d:\d\d  \[I\]", first) is not None, "log line starts with the time of arrival (%s)" % first[:30])
-    page.locator(".field:has(.fl:text-is('Retained messages')) .toggle").click(); time.sleep(0.6)
-    check(any("retain" in urllib.parse.unquote(l["path"]).lower() and l["path"].endswith("turn_off") and l["matched"] for l in server_log()),
-          "MQTT retain turn_off POST")
+    check(page.locator(".fl:text-is('Retained messages')").count() == 0, "no switch for the retained messages")
     led = page.locator(".field:has(.fl:text-is('Status LED')) .toggle")
     check(led.count() == 1 and page.locator(".field:has(.fl:text-is('Status LED')) input").is_checked(), "Status LED switch shown (on)")
     led.click()
@@ -290,7 +294,7 @@ with sync_playwright() as p:
     srv = page.locator(".card:has(h2:text-is('MQTT server'))")
     check(srv.is_visible(), "MQTT server card shown")
     st = srv.inner_text()
-    check("Running on port 1883 - 4 of 16 clients" in st, "server status shown")
+    check("Running on port 1883 - 4 of 32 clients" in st, "server status shown")
     check("GW3000A (192.168.1.40)" in st and "(local)" in st, "connected clients listed")
     check("broker 192.168.1.57, port 1883" in st and "ecowitt/gw3000" in st, "how to connect: IP, port and Ecowitt topic")
     spw = srv.locator(".field:has(.fl:text-is('Password')) input")
@@ -308,7 +312,7 @@ with sync_playwright() as p:
     server_set("switch/mqtt_enabled", True)
     server_set("text_sensor/mqtt_server_status", "Error: cannot listen on port 80 (used by the web UI)"); time.sleep(0.4)
     check("MQTT server problem" in page.text_content(".banners"), "home banner on server error")
-    server_set("text_sensor/mqtt_server_status", "Running on port 1883 - 4 of 16 clients"); time.sleep(0.4)
+    server_set("text_sensor/mqtt_server_status", "Running on port 1883 - 4 of 32 clients"); time.sleep(0.4)
     check("MQTT server problem" not in page.text_content(".banners"), "banner gone")
     srv.locator(".field:has(.fl:text-is('MQTT server')) .toggle").click(); time.sleep(0.6)
     check(any("server" in urllib.parse.unquote(l["path"]).lower() and "mqtt" in urllib.parse.unquote(l["path"]).lower()
@@ -320,19 +324,35 @@ with sync_playwright() as p:
     inv.locator(".toggle").click(); time.sleep(0.6)
     check(any("inverted" in urllib.parse.unquote(l["path"]).lower() and l["path"].endswith("turn_on") and l["matched"] for l in server_log()),
           "inverted relay turn_on POST")
-    check("(inverted)" not in page.text_content(".tiles"), "no inverted note with the MQTT-only output")
-    server_set("select/output", "Relay + MQTT"); time.sleep(0.4)
+    check("(inverted)" not in page.text_content(".tiles"), "no inverted note with the relay off")
+    server_set("switch/relay_output", True); time.sleep(0.4)
     check("(inverted)" in page.text_content(".tiles"), "output tile notes the inverted relay")
     inv.locator(".toggle").click(); time.sleep(0.6)
 
     # OpenTherm
     otcard = page.locator(".card:has(h2:text-is('OpenTherm boiler'))")
     fmin = page.locator(".field:has(.fl:text-is('Flow temperature minimum')) input")
-    check(not otcard.is_visible() and not fmin.is_visible(), "OpenTherm card and flow range hidden with another output")
-    page.locator(".field:has(.fl:text-is('Output')) select").select_option("OpenTherm")
+    check(not otcard.is_visible() and not fmin.is_visible(), "OpenTherm card and flow range hidden without OpenTherm")
+    thr = page.locator(".field:has(.fl:text-is('Relay threshold')) input")
+    hyst = page.locator(".field:has(.fl:text-is('Hysteresis')) input")
+    cycle = page.locator(".field:has(.fl:text-is('PID cycle time')) input")
+    algo = page.locator(".field:has(.fl:text-is('Control algorithm')) select")
+    fixed = page.locator(".field:has(.fl:text-is('Control algorithm')) .readout")
+    server_set("select/control_algorithm", "Hysteresis"); time.sleep(0.4)
+    check(hyst.is_visible() and not cycle.is_visible() and not thr.is_visible() and algo.is_visible() and not fixed.is_visible(),
+          "hysteresis: its band, no cycle time, no threshold")
+    server_set("select/control_algorithm", "PID"); time.sleep(0.4)
+    check(not hyst.is_visible() and cycle.is_visible() and not thr.is_visible(), "PID without OpenTherm: cycle time, no threshold")
+    page.locator(".field:has(.fl:text-is('OpenTherm')) .toggle").click()
     time.sleep(0.6)
-    check(any(l["params"].get("option") == "OpenTherm" and l["matched"] for l in server_log()), "output POST OpenTherm")
+    check(any(post_is(l, "switch/opentherm_output", "turn_on") for l in server_log()), "OpenTherm turn_on POST")
     check(otcard.is_visible() and fmin.is_visible(), "OpenTherm card and flow range shown")
+    check(thr.is_visible() and not hyst.is_visible() and not cycle.is_visible(), "OpenTherm: threshold, no hysteresis and cycle time")
+    check(not algo.is_visible() and fixed.is_visible() and fixed.inner_text() == "PID", "OpenTherm: the algorithm is the PID, fixed")
+    thr.fill("130"); thr.press("Enter"); time.sleep(0.5)
+    check(any(l["matched"] == "number/relay_threshold" and l["params"].get("value") == "100" for l in server_log()), "threshold clamped to 100")
+    thr.fill("35"); thr.press("Enter"); time.sleep(0.5)
+    check(any(l["matched"] == "number/relay_threshold" and l["params"].get("value") == "35" for l in server_log()), "threshold POST 35")
     fmax = page.locator(".field:has(.fl:text-is('Flow temperature maximum')) input")
     fmax.fill("45"); fmax.press("Enter"); time.sleep(0.5)
     check(any("maximum" in urllib.parse.unquote(l["path"]).lower() and "flow" in urllib.parse.unquote(l["path"]).lower()
@@ -351,6 +371,13 @@ with sync_playwright() as p:
     check("Connected, flame on" in ot and "44.5" in ot and "43.80" in ot and "35.20" in ot and "37 %" in ot, "boiler values shown")
     check("flame on" in ot and "heating" in ot, "burner state shown")
     check("OpenTherm" in page.text_content(".tiles") and "flow 44.5" in page.text_content(".tiles"), "output tile shows the flow setpoint")
+    server_set("binary_sensor/relay", False); time.sleep(0.4)
+    check("flame on \u00b7 relay off" in page.text_content(".tiles"), "below the threshold: boiler on, relay off")
+    server_set("binary_sensor/relay", True); time.sleep(0.4)
+    check("flame on \u00b7 relay on" in page.text_content(".tiles"), "above the threshold: relay on")
+    server_set("switch/relay_output", False); time.sleep(0.4)
+    check("relay o" not in page.text_content(".tiles"), "relay not used: not mentioned")
+    server_set("switch/relay_output", True)
     if MODE == "object_id":
         otcard.screenshot(path="/tmp/ot_card.png")
     server_set("text_sensor/opentherm_status", "No response from the boiler"); time.sleep(0.4)
@@ -422,12 +449,13 @@ with sync_playwright() as p:
     server_set("number/opentherm_master_member_id", 0)
     server_set("number/opentherm_max_modulation_level", 0)
     server_set("select/operating_mode", "Cooling"); time.sleep(0.4)
-    check("OpenTherm heats only" in page.text_content(".banners"), "banner: OpenTherm in Cooling mode")
+    check("cooling active \u00b7 relay + MQTT" in page.text_content(".tiles"), "Cooling with OpenTherm: relay and MQTT at work")
     server_set("select/operating_mode", "Heating"); time.sleep(0.4)
-    check("OpenTherm heats only" not in page.text_content(".banners"), "no Cooling banner in Heating mode")
     server_set("text_sensor/opentherm_status", "Not used")
-    page.locator(".field:has(.fl:text-is('Output')) select").select_option("Relay + MQTT")
+    page.locator(".field:has(.fl:text-is('OpenTherm')) .toggle").click()
     time.sleep(0.5)
+    check(any(post_is(l, "switch/opentherm_output", "turn_off") for l in server_log()), "OpenTherm turn_off POST")
+    check(not thr.is_visible() and algo.is_visible() and algo.input_value() == "PID" and cycle.is_visible(), "OpenTherm off: the algorithm stays PID, the threshold goes away")
     if MODE == "object_id":
         page.screenshot(path=f"{SHOTS}/settings_desktop.png", full_page=True)
 
@@ -514,7 +542,8 @@ with sync_playwright() as p:
 
     # firmware version in the System card: project version, then the ESPHome version
     sysc = page.locator(".card:has(h2:text-is('System'))").inner_text()
-    check("1.14.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("1.15.0 \u00b7 ESPHome 2026.10.2" in sysc, "System card: firmware version with the ESPHome version")
+    check("118 kB (minimum 96 kB)" in sysc, "System card: free memory")
     check("Smart Thermostat a1b2c3" in sysc, "System card: the real device name (friendly name)")
 
     # settings backup: download, change some values, restore
@@ -532,7 +561,7 @@ with sync_playwright() as p:
           "backup: the three control profiles and the active one saved")
     check("pass" not in st and "srvPass" not in st, "backup: no passwords in the file")
     check("webUser" not in st and "webPass" not in st and "zReq" in st and "zValve" in st, "backup: zone settings, not the web login")
-    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.14.0", "backup: device identity")
+    check(bkp["device"].get("mac") == "DC:DA:0C:A1:B2:C3" and bkp["device"].get("firmware") == "1.15.0", "backup: device identity")
     orig_sp, orig_mon = st["sp"], st["schedule_1"]
     server_set("number/setpoint", 25.5)
     server_set("text/schedule_monday", ",".join(["18.0"] * 24))
@@ -584,6 +613,19 @@ with sync_playwright() as p:
             page.wait_for_event("load", timeout=20000)
             time.sleep(1.0)
         server_set("text/mqtt_topic_name", "")
+        # backups saved when one output was chosen from a list
+        check("outRelay" in st and "outOt" in st and "relayThr" in st and "output" not in st and "mqRetain" not in st, "backup: one value per output")
+        for i, o, relay, ot in ((0, "Relay", True, False), (1, "MQTT", False, False), (3, "OpenTherm", False, True)):
+            settings = {k: v for k, v in dict(st, output={"i": i, "n": 4, "o": o}, mqRetain=True).items() if k not in ("outRelay", "outOt", "relayThr")}
+            opath = str(bpath) + "-output.json"
+            json.dump(dict(bkp, device=dict(bkp["device"], firmware="1.14.0"), settings=settings), open(opath, "w"))
+            bk = page.locator(".card:has(h2:text-is('Settings backup'))")
+            log = restore(opath)
+            check(any(post_is(l, "switch/relay_output", "turn_on" if relay else "turn_off") for l in log) and
+                  any(post_is(l, "switch/opentherm_output", "turn_on" if ot else "turn_off") for l in log) and sent(log, "number/relay_threshold", "0"),
+                  f"restore of an older backup: output '{o}'")
+            page.wait_for_event("load", timeout=20000)
+            time.sleep(1.0)
     if MODE == "object_id":  # restore on another thermostat
         clone = dict(bkp)
         clone["device"] = dict(bkp["device"], mac="AA:BB:CC:00:11:22", ip="192.168.1.99")

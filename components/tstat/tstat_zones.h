@@ -116,7 +116,7 @@ struct ZoneCall {
 
 class Zones {
  public:
-  static constexpr size_t MAX_ZONES = 16;
+  static constexpr size_t MAX_ZONES = 32;
   static constexpr uint32_t TIMEOUT_MS = 120000;     // 4 messages missed
   static constexpr uint32_t FORGET_MS = 86400000UL;  // a lost zone stays in the list for a day
 

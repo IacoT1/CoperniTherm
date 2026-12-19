@@ -18,7 +18,7 @@ CoperniTherm drives OpenTherm boilers, but so far it has been tested only agains
 ## Connect and set up
 
 1. Connect the adapter to the thermostat ([wiring table](opentherm.md#adapter-and-wiring)) and its two OT wires to the boiler, in any polarity.
-2. In *Settings → Thermostat*, set **Output = OpenTherm** in the active control profile, and *Flow temperature minimum* / *maximum* for your system (about 40 °C maximum for floor heating, 60–70 °C for radiators).
+2. In *Settings → Thermostat*, switch **OpenTherm** on in the active control profile, and *Flow temperature minimum* / *maximum* for your system (about 40 °C maximum for floor heating, 60–70 °C for radiators).
 3. Leave every *Boiler compatibility* option **off**: first see how the boiler behaves with the defaults.
 
 ## What to check

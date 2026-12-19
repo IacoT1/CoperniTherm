@@ -8,8 +8,14 @@
 //
 //    * MQTT 3.1, 3.1.1 and 5 clients (v5: properties read and skipped)
 //    * delivery at QoS 0; QoS 1 / 2 publications accepted and acknowledged
-//    * retained messages (in RAM, limited), wildcards + and #, last will
+//    * wildcards + and #, last will
+//    * nothing is stored for who is not connected: the retain flag is ignored,
+//      the message goes to the clients connected at that moment
 //    * optional username / password, limited number of clients
+//    * the RAM of the rest of the firmware is protected: what a client can occupy
+//      is limited (subscriptions, answers it does not read, incomplete packets);
+//      with little RAM left new clients are refused, the messages are sent more
+//      slowly and the clients that do not read them are disconnected
 //    * keepalive enforced, client takeover by client ID, persistent
 //      subscriptions for clean-session = 0 clients (no message queueing)
 //    * publish() injects a message from the firmware (Ecowitt HTTP relay)
@@ -28,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,12 +59,14 @@
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#ifndef ESP_PLATFORM
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#else
 #include <thread>
 #endif
 
 #ifndef TSTAT_BROKER_MAX_CLIENTS
-#define TSTAT_BROKER_MAX_CLIENTS 16
+#define TSTAT_BROKER_MAX_CLIENTS 32
 #endif
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -66,6 +75,19 @@
 namespace tstat {
 
 static const char *const BROKER_TAG = "tstat.broker";
+
+// internal RAM of the device, in bytes: free now and the lowest since the start
+#ifdef ESP_PLATFORM
+inline size_t free_memory() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+inline size_t lowest_free_memory() { return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+#else
+inline std::atomic<size_t> &test_free_memory() {  // set by the host tests
+  static std::atomic<size_t> v{200000};
+  return v;
+}
+inline size_t free_memory() { return test_free_memory().load(); }
+inline size_t lowest_free_memory() { return free_memory(); }
+#endif
 
 // ---------------------------------------------------------- topic helpers ---
 // topic name of a PUBLISH: not empty, no wildcards, no NUL
@@ -142,15 +164,30 @@ struct BrokerSettings {
 class MqttBroker {
  public:
   static constexpr size_t MAX_PACKET = 10240;           // largest packet accepted from a client
-  static constexpr size_t MAX_RETAINED_BYTES = 24576;   // RAM for retained messages
-  static constexpr size_t MAX_RETAINED_TOPICS = 128;
+  static constexpr size_t MAX_CONNECT = 4096;           // ... and of the first one, before the login
+  static constexpr size_t MAX_INCOMPLETE = 2 * (MAX_PACKET + 5);  // packets being received, all the clients together
+  static constexpr uint32_t PACKET_TIMEOUT_MS = 20000;  // a packet must be complete within this time
+  static constexpr size_t PKT_COST = 48;                // RAM of a waiting packet, besides its content
   static constexpr size_t MAX_CLIENT_QUEUE = 16384;     // bytes waiting for a slow client (hard limit)
   static constexpr size_t HIGH_WATER = 8192;            // above this, publishers are not read
+  static constexpr size_t MAX_QUEUED = 16384;           // the same, for the packets of all the clients
+  static constexpr size_t MAX_ANSWERS = 16;             // answers not sent yet: the client is not read
   static constexpr uint32_t STALL_TIMEOUT_MS = 8000;    // queue not moving: client disconnected
   static constexpr size_t MAX_SUBSCRIPTIONS = 32;       // per client
-  static constexpr size_t MAX_SESSIONS = 16;            // kept subscriptions of persistent clients
+  static constexpr size_t MAX_SUBS_BYTES = 6144;        // ... and their RAM (a thermostat with the longest prefix and name: 5.7 KB)
+  static constexpr size_t MAX_SESSIONS = 32;            // kept subscriptions of persistent clients
+  static constexpr size_t MAX_SESSIONS_BYTES = 8192;    // ... and their RAM, all together
+  static constexpr size_t MAX_CLIENT_ID = 256;
   static constexpr uint32_t CONNECT_TIMEOUT_MS = 10000;  // TCP open without CONNECT
-  static constexpr int MAX_CLIENTS_LIMIT = 16;
+  static constexpr int MAX_CLIENTS_LIMIT = 32;          // with the other sockets of the firmware: 58 of 64
+  // A connected client takes about 1.3 KB, and a message for everybody as much as its
+  // length for each of them until it is delivered.  Below these limits of free RAM:
+  static constexpr size_t MEM_NEW = 40960;              // no new clients
+  static constexpr size_t MEM_SUB = 32768;              // no new subscriptions
+  static constexpr size_t MEM_SEND = 28672;             // wait for the messages on the way to be delivered
+  static constexpr uint32_t MEM_WAIT_MS = 2000;         // ... then disconnect who does not confirm them
+  static constexpr uint32_t MEM_STEP_MS = 100;          // ... and go on, one message at a time
+  static constexpr size_t MEM_MIN = 18432;              // nothing more is sent
 
   // -------- any thread
   void set_network_ready(bool ready) {
@@ -167,17 +204,16 @@ class MqttBroker {
   void set_max_clients(int n) { max_clients_ = std::max(1, std::min(n, MAX_CLIENTS_LIMIT)); }
   int max_clients() const { return max_clients_; }
   // inject a message as if a client had published it (queued, max 8 waiting)
-  bool publish(const std::string &topic, const std::string &payload, bool retain = false) {
+  bool publish(const std::string &topic, const std::string &payload) {
     if (!running_.load() || !broker_valid_topic(topic)) return false;
     std::lock_guard<std::mutex> l(mtx_);
     if (inject_q_.size() >= 8) inject_q_.pop_front();
-    inject_q_.push_back(Injected{topic, payload, retain});
+    inject_q_.push_back(Injected{topic, payload});
     return true;
   }
   bool running() const { return running_.load(); }
   uint16_t port() const { return port_.load(); }
   int clients() const { return n_clients_.load(); }
-  size_t retained_count() const { return n_retained_.load(); }
   uint32_t messages() const { return n_messages_.load(); }
   std::string status() const {
     std::lock_guard<std::mutex> l(mtx_);
@@ -193,32 +229,33 @@ class MqttBroker {
   struct Sub {
     std::string filter;
     bool no_local = false;  // MQTT 5 option
+    size_t cost() const { return sizeof(Sub) + filter.size(); }
   };
   struct OutPkt {
     std::shared_ptr<const std::string> data;
     size_t off;
-    bool exempt;  // not counted in the queue limit (control packets, retained on subscribe)
+    bool answer;  // CONNACK, PUBACK, SUBACK ...: not counted in the queue limit but in MAX_ANSWERS
   };
   struct Client {
     int fd = -1;
     std::string ip, client_id, close_reason;
     std::string rx;
-    std::deque<OutPkt> txq;
-    size_t tx_bytes = 0;
+    std::list<OutPkt> txq;  // not a deque: that takes 500 bytes even when empty
+    size_t tx_bytes = 0, answers = 0;
+    size_t need = 0;          // length of the packet being received, 0 = none
+    uint32_t need_since = 0;
+    bool backlog = false;     // packets received but not handled yet (too many answers waiting)
+    bool drop = false;        // close at once, without waiting for the data not confirmed
     std::vector<Sub> subs;
     std::set<uint16_t> qos2_ids;  // QoS 2 publications received, waiting for PUBREL
     uint32_t since = 0, last_rx = 0, close_req_ms = 0, last_tx = 0;
     uint16_t keepalive = 0;
     uint8_t level = 4;  // protocol level: 3 = 3.1, 4 = 3.1.1, 5 = 5.0
     bool connected = false, persist = false, closing = false, will_on_close = false, close_after_flush = false;
-    bool has_will = false, will_retain = false;
+    bool has_will = false;
     std::string will_topic, will_payload;
     bool v5() const { return level == 5; }
-  };
-  struct Retained {
-    std::shared_ptr<const std::string> pkt;  // MQTT 3.x PUBLISH packet, retain flag set
-    size_t payload_off = 0;                  // where the payload starts in pkt
-    size_t bytes = 0;
+    bool local() const { return ip == "127.0.0.1"; }
   };
   struct Session {
     std::vector<Sub> subs;
@@ -226,7 +263,6 @@ class MqttBroker {
   };
   struct Injected {
     std::string topic, payload;
-    bool retain;
   };
   class Reader {
    public:
@@ -270,11 +306,7 @@ class MqttBroker {
         i_ += k;
     }
     void skip_properties() { skip(varint()); }  // MQTT 5 property block
-    std::string rest() {
-      std::string s((const char *) p_ + i_, n_ - i_);
-      i_ = n_;
-      return s;
-    }
+    const char *rest() const { return (const char *) p_ + i_; }  // left() bytes
     size_t left() const { return n_ - i_; }
     bool err() const { return err_; }
 
@@ -309,19 +341,26 @@ class MqttBroker {
     }
     return n;
   }
-  static std::shared_ptr<const std::string> make_publish_(const std::string &topic, const char *payload, size_t plen,
-                                                          bool retain, bool v5, size_t *payload_off = nullptr) {
+  // the bytes of the packets waiting are counted once, whoever they are for
+  std::shared_ptr<const std::string> count_(std::unique_ptr<std::string> s) {
+    const size_t n = s->size() + PKT_COST;
+    queued_ += n;
+    return std::shared_ptr<const std::string>(s.release(), [this, n](const std::string *p) {
+      queued_ -= n;
+      delete p;
+    });
+  }
+  std::shared_ptr<const std::string> make_publish_(const std::string &topic, const char *payload, size_t plen, bool v5) {
     const size_t rem = 2 + topic.size() + (v5 ? 1 : 0) + plen;
-    auto s = std::make_shared<std::string>();
+    std::unique_ptr<std::string> s(new std::string());
     s->reserve(1 + varint_len_(rem) + rem);
-    s->push_back((char) (0x30 | (retain ? 1 : 0)));
+    s->push_back((char) 0x30);
     put_varint_(*s, rem);
     put_u16_(*s, topic.size());
     *s += topic;
     if (v5) s->push_back(0);  // no properties
-    if (payload_off) *payload_off = s->size();
     s->append(payload, plen);
-    return s;
+    return count_(std::move(s));
   }
   static std::shared_ptr<const std::string> make_packet_(uint8_t header, const std::string &body) {
     auto s = std::make_shared<std::string>();
@@ -420,12 +459,9 @@ class MqttBroker {
     clients_.clear();
     ::close(listen_fd_);
     listen_fd_ = -1;
-    retained_.clear();
-    retained_bytes_ = 0;
     sessions_.clear();
     running_.store(false);
     port_.store(0);
-    n_retained_.store(0);
     ESP_LOGI(BROKER_TAG, "MQTT server stopped (%s)", why);
     update_status_();
   }
@@ -439,14 +475,19 @@ class MqttBroker {
     fd_set rd, wr;
     FD_ZERO(&rd);
     FD_ZERO(&wr);
+    // back-pressure: while a subscriber has much data waiting, or the RAM is low,
+    // nobody is read (TCP holds the publishers back) until it drains or is dropped
+    // as stalled
+    const bool low = low_memory_();
+    const bool congested = low || congested_();
+    if (low) timeout_ms = 20;
     int maxfd = listen_fd_;
-    FD_SET(listen_fd_, &rd);
-    // back-pressure: while a subscriber has much data waiting, nobody is read
-    // (TCP holds the publishers back) until it drains or is dropped as stalled
-    const bool congested = congested_();
+    if (!low) FD_SET(listen_fd_, &rd);
     for (auto &c : clients_) {
-      if (!congested) FD_SET(c->fd, &rd);
-      if (!c->txq.empty()) FD_SET(c->fd, &wr);
+      const bool waits = c->answers >= MAX_ANSWERS;
+      if (c->backlog && !waits && !congested) timeout_ms = 0;  // something to do already
+      if (!congested && !waits && !c->backlog) FD_SET(c->fd, &rd);
+      if (!low && !c->txq.empty()) FD_SET(c->fd, &wr);
       maxfd = std::max(maxfd, c->fd);
     }
     timeval tv;
@@ -462,26 +503,29 @@ class MqttBroker {
     }
     const uint32_t now = esphome::millis();
     const size_t known = clients_.size();  // clients accepted below are not in the fd sets
-    if (n > 0) {
-      for (size_t i = 0; i < known && !congested; i++) {
-        Client &c = *clients_[i];
-        if (c.closing || !FD_ISSET(c.fd, &rd)) continue;
+    for (size_t k = 0; k < known && !congested; k++) {
+      Client &c = *clients_[(k + turn_) % known];  // not always the same one first
+      if (c.closing) continue;
+      if (n > 0 && FD_ISSET(c.fd, &rd))
         read_(c, now);
-        // send at once what this client published (a publisher is read a few
-        // KB at a time), then stop reading the others if a queue is too long
-        for (auto &o : clients_)
-          if (!o->closing && !o->txq.empty()) flush_(*o);
-        if (congested_()) break;
-      }
-      if (FD_ISSET(listen_fd_, &rd)) accept_(now);
+      else if (c.backlog && c.answers < MAX_ANSWERS)
+        parse_(c, now);
+      else
+        continue;
+      // send at once what this client published (a publisher is read a few
+      // KB at a time), then stop reading the others if a queue is too long
+      flush_all_();
+      if (congested_() || low_memory_()) break;
     }
+    if (n > 0 && FD_ISSET(listen_fd_, &rd)) accept_(now);
+    turn_++;
     // messages injected by the firmware
     std::deque<Injected> inj;
     {
       std::lock_guard<std::mutex> l(mtx_);
       inj.swap(inject_q_);
     }
-    for (auto &m : inj) deliver_(m.topic, m.payload.data(), m.payload.size(), m.retain, nullptr);
+    for (auto &m : inj) deliver_(m.topic, m.payload.data(), m.payload.size(), nullptr);
     // timeouts, then send what is waiting
     for (auto &cp : clients_) {
       Client &c = *cp;
@@ -494,15 +538,16 @@ class MqttBroker {
                  (unsigned) c.txq.size(), (unsigned) c.tx_bytes, (unsigned) c.txq.front().data->size(),
                  (unsigned) c.txq.front().off, (unsigned) age_(now, c.last_tx), (int) congested);
 #endif
-        mark_close_(c, "too slow (not reading its messages)", true);
+        drop_(c, "too slow (not reading its messages)");
+      } else if (!congested && c.need > 0 && age_(now, c.need_since) > PACKET_TIMEOUT_MS) {
+        drop_(c, "packet not completed");
       } else if (!congested && c.connected && c.keepalive > 0 && age_(now, c.last_rx) > (uint32_t) c.keepalive * 1500u) {
-        mark_close_(c, "keepalive timeout", true);
+        drop_(c, "keepalive timeout");
       } else if (c.close_after_flush && age_(now, c.close_req_ms) > 2000) {
         mark_close_(c, c.close_reason.c_str(), false);
       }
     }
-    for (auto &cp : clients_)
-      if (!cp->closing) flush_(*cp);
+    flush_all_();
     sweep_();
   }
 
@@ -551,11 +596,16 @@ class MqttBroker {
   void read_(Client &c, uint32_t now) {
     uint8_t buf[1024];
     for (int k = 0; k < 4; k++) {  // at most 4 KB per client and poll
-      const ssize_t r = ::recv(c.fd, buf, sizeof(buf), MSG_DONTWAIT);
+      size_t want = sizeof(buf);
+      if (c.need > 0) {  // only the rest of the packet: its room is already there
+        want = std::min(want, c.need - c.rx.size());
+        if (want == 0) break;
+      }
+      const ssize_t r = ::recv(c.fd, buf, want, MSG_DONTWAIT);
       if (r > 0) {
         c.rx.append((const char *) buf, (size_t) r);
         c.last_rx = now;
-        if ((size_t) r < sizeof(buf)) break;
+        if ((size_t) r < want) break;
         continue;
       }
       if (r == 0) {
@@ -571,7 +621,14 @@ class MqttBroker {
 
   void parse_(Client &c, uint32_t now) {
     size_t off = 0;
+    c.need = 0;
+    c.backlog = false;
     while (!c.closing && !c.close_after_flush) {
+      if (c.answers >= MAX_ANSWERS && !low_memory_()) flush_(c);
+      if (c.answers >= MAX_ANSWERS || low_memory_()) {  // the rest waits here: the client is not read
+        c.backlog = c.rx.size() > off;
+        break;
+      }
       const size_t avail = c.rx.size() - off;
       if (avail < 2) break;
       const uint8_t *p = (const uint8_t *) c.rx.data() + off;
@@ -590,15 +647,47 @@ class MqttBroker {
         }
       }
       if (hdr == 0) break;  // length not complete yet
-      if (rem > MAX_PACKET) {
+      if (!c.connected && (p[0] >> 4) != 1) {
+        mark_close_(c, "first packet is not CONNECT", false);
+        return;
+      }
+      if (rem > (c.connected ? MAX_PACKET : MAX_CONNECT)) {
         mark_close_(c, "packet too large", true);
         return;
       }
-      if (avail < hdr + rem) break;
+      if (avail < hdr + rem) {
+        c.need = hdr + rem;
+        break;
+      }
       handle_(c, p[0], p + hdr, rem, now);
       off += hdr + rem;
     }
     if (off > 0) c.rx.erase(0, off);
+    if (c.rx.empty() && c.rx.capacity() > 256) std::string().swap(c.rx);  // a string keeps the room of its longest content
+    if (c.need == 0) c.need_since = 0;
+    if (c.need == 0 || c.closing) return;
+    if (off > 0 || c.need_since == 0) c.need_since = now;
+    if (c.need > c.rx.capacity()) {
+      make_room_(c);
+      c.rx.reserve(c.need);
+    }
+  }
+
+  // Packets that are begun and not completed keep their room: above the limit
+  // the oldest ones are dropped, with their clients.
+  void make_room_(const Client &c) {
+    for (;;) {
+      size_t sum = c.need;
+      Client *oldest = nullptr;
+      for (auto &o : clients_) {
+        if (o.get() == &c || o->closing || o->need <= 1024) continue;
+        sum += o->need;
+        if (oldest == nullptr || (int32_t) (o->need_since - oldest->need_since) < 0) oldest = o.get();
+      }
+      if (sum <= MAX_INCOMPLETE || oldest == nullptr) return;
+      drop_(*oldest, "packet not completed");
+      std::string().swap(oldest->rx);
+    }
   }
 
   void handle_(Client &c, uint8_t h, const uint8_t *d, size_t n, uint32_t now) {
@@ -743,6 +832,10 @@ class MqttBroker {
       refuse_(c, 4, 0x86, has_user ? "bad username or password" : "username and password required");
       return;
     }
+    if (cid.size() > MAX_CLIENT_ID) {
+      refuse_(c, 2, 0x85, "client ID too long");
+      return;
+    }
     std::string assigned;
     if (cid.empty()) {
       if (!clean && !c.v5()) {
@@ -769,6 +862,17 @@ class MqttBroker {
       refuse_(c, 3, 0x89, "too many clients");
       return;
     }
+    while (free_memory() < MEM_NEW && !sessions_.empty()) drop_session_();
+    if (old == nullptr && !c.local() && free_memory() < MEM_NEW) {
+      refuse_(c, 3, 0x89, "not enough free memory");
+      if (!mem_refused_) {
+        mem_refused_ = true;
+        ESP_LOGW(BROKER_TAG, "Client '%s' (%s) refused: only %u bytes of memory free", cid.c_str(), c.ip.c_str(), (unsigned) free_memory());
+        update_status_();
+      }
+      return;
+    }
+    mem_refused_ = false;
     bool sp = false;
     if (old != nullptr) {
       if (!clean) {
@@ -794,7 +898,6 @@ class MqttBroker {
     c.keepalive = ka;
     c.last_rx = now;
     c.has_will = will;
-    c.will_retain = cf & 0x20;
     c.will_topic = wtopic;
     c.will_payload = wpayload;
     connack_(c, sp, 0, 0, assigned);
@@ -805,7 +908,6 @@ class MqttBroker {
 
   void on_publish_(Client &c, uint8_t flags, Reader &r) {
     const uint8_t qos = (flags >> 1) & 3;
-    const bool retain = flags & 1;
     if (qos == 3) {
       mark_close_(c, "invalid QoS", true);
       return;
@@ -818,7 +920,6 @@ class MqttBroker {
       mark_close_(c, "invalid PUBLISH", true);
       return;
     }
-    const std::string payload = r.rest();
     bool route = true;
     if (qos == 2) {
       if (c.qos2_ids.count(pid)) {
@@ -828,7 +929,7 @@ class MqttBroker {
         c.qos2_ids.insert(pid);
       }
     }
-    if (route) deliver_(topic, payload.data(), payload.size(), retain, &c);
+    if (route) deliver_(topic, r.rest(), r.left(), &c);  // the retain flag is ignored
     if (qos > 0) {
       std::string b;
       put_u16_(b, pid);
@@ -840,7 +941,8 @@ class MqttBroker {
     const uint16_t pid = r.u16();
     if (c.v5()) r.skip_properties();
     std::string codes;
-    std::vector<std::string> added;
+    size_t used = 0;
+    for (const auto &s : c.subs) used += s.cost();
     while (!r.err() && r.left() > 0) {
       const std::string f = r.str();
       const uint8_t opt = r.u8();
@@ -852,16 +954,21 @@ class MqttBroker {
       }
       auto it = std::find_if(c.subs.begin(), c.subs.end(), [&](const Sub &s) { return s.filter == f; });
       if (it == c.subs.end()) {
-        if (c.subs.size() >= MAX_SUBSCRIPTIONS) {
+        if (c.subs.size() >= MAX_SUBSCRIPTIONS || used + sizeof(Sub) + f.size() > MAX_SUBS_BYTES) {
           codes.push_back((char) (c.v5() ? 0x97 : 0x80));
+          ESP_LOGW(BROKER_TAG, "Client '%s': too many subscriptions, one refused", c.client_id.c_str());
           continue;
+        }
+        if (!c.local() && free_memory() < MEM_SUB) {  // better without connection than connected and deaf
+          drop_(c, "not enough free memory for its subscriptions");
+          return;
         }
         c.subs.push_back(Sub{f, false});
         it = c.subs.end() - 1;
+        used += it->cost();
       }
       it->no_local = c.v5() && (opt & 0x04);
       codes.push_back(0);  // granted QoS 0
-      added.push_back(f);
     }
     if (r.err() || codes.empty()) {
       mark_close_(c, "malformed SUBSCRIBE", true);
@@ -872,18 +979,6 @@ class MqttBroker {
     if (c.v5()) b.push_back(0);
     b += codes;
     send_(c, make_packet_(0x90, b));
-    // retained messages of the new subscriptions
-    for (const auto &f : added) {
-      for (const auto &e : retained_) {
-        if (!broker_match(f, e.first)) continue;
-        if (c.v5()) {
-          const std::string &pk = *e.second.pkt;
-          send_(c, make_publish_(e.first, pk.data() + e.second.payload_off, pk.size() - e.second.payload_off, true, true));
-        } else {
-          send_(c, e.second.pkt);
-        }
-      }
-    }
   }
 
   void on_unsubscribe_(Client &c, Reader &r) {
@@ -910,10 +1005,9 @@ class MqttBroker {
     send_(c, make_packet_(0xB0, b));
   }
 
-  // route a message to every matching subscription (once per client) and keep it if retained
-  void deliver_(const std::string &topic, const char *payload, size_t plen, bool retain, Client *origin) {
+  // route a message to every matching subscription (once per client)
+  void deliver_(const std::string &topic, const char *payload, size_t plen, Client *origin) {
     n_messages_++;
-    if (retain) store_retained_(topic, payload, plen);
     std::shared_ptr<const std::string> p4, p5;
     for (auto &cp : clients_) {
       Client &c = *cp;
@@ -928,54 +1022,27 @@ class MqttBroker {
       }
       if (!match) continue;
       auto &pk = c.v5() ? p5 : p4;
-      if (!pk) pk = make_publish_(topic, payload, plen, false, c.v5());
+      if (!pk) {
+        if (free_memory() < topic.size() + plen + MEM_MIN) return;  // QoS 0: lost
+        pk = make_publish_(topic, payload, plen, c.v5());
+      }
       send_(c, pk, false);
     }
   }
 
-  void store_retained_(const std::string &topic, const char *payload, size_t plen) {
-    auto it = retained_.find(topic);
-    if (plen == 0) {  // empty retained payload: delete
-      if (it != retained_.end()) {
-        retained_bytes_ -= it->second.bytes;
-        retained_.erase(it);
-      }
-      n_retained_.store(retained_.size());
-      return;
-    }
-    const size_t bytes = topic.size() * 2 + plen + 32;
-    const size_t old = it != retained_.end() ? it->second.bytes : 0;
-    if ((it == retained_.end() && retained_.size() >= MAX_RETAINED_TOPICS) ||
-        retained_bytes_ - old + bytes > MAX_RETAINED_BYTES) {
-      const uint32_t now = esphome::millis();
-      if (retained_warn_ms_ == 0 || now - retained_warn_ms_ > 60000) {
-        retained_warn_ms_ = now | 1;
-        ESP_LOGW(BROKER_TAG, "Retained message on '%s' not kept: retained memory full (%u topics, %u bytes)",
-                 topic.c_str(), (unsigned) retained_.size(), (unsigned) retained_bytes_);
-      }
-      return;
-    }
-    Retained e;
-    e.pkt = make_publish_(topic, payload, plen, true, false, &e.payload_off);
-    e.bytes = bytes;
-    retained_bytes_ = retained_bytes_ - old + bytes;
-    retained_[topic] = std::move(e);
-    n_retained_.store(retained_.size());
-  }
-
-  // exempt: control packets and retained deliveries on subscribe are not
-  // counted in the queue limit of a slow client
-  void send_(Client &c, std::shared_ptr<const std::string> pkt, bool exempt = true) {
+  void send_(Client &c, std::shared_ptr<const std::string> pkt, bool answer = true) {
     if (c.closing) return;
     if (c.txq.empty()) c.last_tx = esphome::millis();  // the stall timer starts now
-    if (!exempt) {
-      if (c.tx_bytes + pkt->size() > MAX_CLIENT_QUEUE) {
-        mark_close_(c, "too slow (send queue full)", true);
+    if (answer) {
+      c.answers++;
+    } else {
+      if (c.tx_bytes + pkt->size() + PKT_COST > MAX_CLIENT_QUEUE) {
+        drop_(c, "too slow (send queue full)");
         return;
       }
-      c.tx_bytes += pkt->size();
+      c.tx_bytes += pkt->size() + PKT_COST;
     }
-    c.txq.push_back(OutPkt{std::move(pkt), 0, exempt});
+    c.txq.push_back(OutPkt{std::move(pkt), 0, answer});
   }
 
   void flush_(Client &c) {
@@ -987,8 +1054,15 @@ class MqttBroker {
         c.last_tx = esphome::millis();
         e.off += (size_t) w;
         if (e.off < s.size()) break;  // socket buffer full
-        if (!e.exempt) c.tx_bytes -= s.size();
+        if (e.answer)
+          c.answers--;
+        else
+          c.tx_bytes -= s.size() + PKT_COST;
         c.txq.pop_front();
+        if (free_memory() < MEM_SEND) {  // one at a time, then wait again
+          if (low_since_ != 0) pause_(esphome::millis());
+          break;
+        }
         continue;
       }
       if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
@@ -997,16 +1071,76 @@ class MqttBroker {
     }
     if (c.close_after_flush && c.txq.empty()) mark_close_(c, c.close_reason.c_str(), false);
   }
+  void flush_all_() {
+    const size_t n = clients_.size();
+    for (size_t k = 0; k < n; k++) {
+      Client &c = *clients_[(k + turn_) % n];
+      if (c.closing || (c.txq.empty() && !c.close_after_flush)) continue;
+      if (low_memory_()) return;
+      flush_(c);
+    }
+  }
 
   // time since t; 0 if t was taken after now (stamps set later in the same poll)
   static uint32_t age_(uint32_t now, uint32_t t) { return (int32_t) (now - t) > 0 ? now - t : 0; }
 
   bool congested_() const {
+    if (queued_ > MAX_QUEUED) return true;
     for (auto &c : clients_)
       if (!c->closing && c->tx_bytes > HIGH_WATER) return true;
     return false;
   }
 
+  // The messages being sent are copied by the TCP stack until the clients confirm
+  // them: with little RAM left it is better to wait for that. A healthy client
+  // confirms in much less than MEM_WAIT_MS: then the ones whose socket is still
+  // full are disconnected, and the messages go on one by one.
+  bool low_memory_() {
+    const size_t mem = free_memory();
+    if (mem >= MEM_SEND) {
+      low_since_ = 0;
+      return false;
+    }
+    const uint32_t now = esphome::millis();
+    if (low_since_ == 0) {
+      low_since_ = now | 1;
+      low_wait_ = MEM_WAIT_MS;
+    }
+    if (age_(now, low_since_) < low_wait_) return true;
+    if (!shed_(now) && mem >= MEM_MIN) return false;
+    pause_(now);
+    return true;
+  }
+  void pause_(uint32_t now) {
+    low_since_ = now | 1;
+    low_wait_ = MEM_STEP_MS;
+  }
+  bool shed_(uint32_t now) {
+    fd_set wr;
+    FD_ZERO(&wr);
+    int maxfd = -1;
+    for (auto &c : clients_)
+      if (!c->closing) {
+        FD_SET(c->fd, &wr);
+        maxfd = std::max(maxfd, c->fd);
+      }
+    timeval tv = {};
+    if (maxfd < 0 || ::select(maxfd + 1, nullptr, &wr, nullptr, &tv) < 0) return false;
+    bool any = false;
+    for (auto &c : clients_)
+      if (!c->closing && !FD_ISSET(c->fd, &wr) && age_(now, c->last_tx) >= MEM_WAIT_MS) {
+        drop_(*c, "not reading its messages, with little memory left");
+        any = true;
+      }
+    return any;
+  }
+
+  // close without waiting for the data that the client has not confirmed: the TCP
+  // stack would keep them, with their memory, for minutes
+  void drop_(Client &c, const char *why) {
+    mark_close_(c, why, true);
+    c.drop = true;
+  }
   void mark_close_(Client &c, const char *why, bool will) {
     if (c.closing) return;
     c.closing = true;
@@ -1026,7 +1160,13 @@ class MqttBroker {
         any = true;
         std::unique_ptr<Client> c = std::move(clients_[i]);
         clients_.erase(clients_.begin() + i);
+        if (c->drop) {
+          linger lg = {};
+          lg.l_onoff = 1;
+          ::setsockopt(c->fd, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+        }
         ::close(c->fd);
+        c->txq.clear();
         if (c->connected) {
           ESP_LOGI(BROKER_TAG, "Client '%s' (%s) disconnected: %s", c->client_id.c_str(), c->ip.c_str(),
                    c->close_reason.c_str());
@@ -1035,20 +1175,34 @@ class MqttBroker {
         } else {
           ESP_LOGD(BROKER_TAG, "Connection from %s closed: %s", c->ip.c_str(), c->close_reason.c_str());
         }
-        if (c->will_on_close) deliver_(c->will_topic, c->will_payload.data(), c->will_payload.size(), c->will_retain, nullptr);
+        if (c->will_on_close) deliver_(c->will_topic, c->will_payload.data(), c->will_payload.size(), nullptr);
       }
       if (!any) break;
     }
     if (changed) update_status_();
   }
 
+  static size_t session_cost_(const std::string &cid, const std::vector<Sub> &subs) {
+    size_t n = cid.size() + 96;
+    for (const auto &s : subs) n += s.cost();
+    return n;
+  }
+  void drop_session_() {  // the oldest one
+    auto oldest = sessions_.begin();
+    for (auto it = sessions_.begin(); it != sessions_.end(); ++it)
+      if (it->second.seq < oldest->second.seq) oldest = it;
+    if (oldest != sessions_.end()) sessions_.erase(oldest);
+  }
   void save_session_(const std::string &cid, const std::vector<Sub> &subs) {
-    if (sessions_.size() >= MAX_SESSIONS && sessions_.find(cid) == sessions_.end()) {
-      auto oldest = sessions_.begin();
-      for (auto it = sessions_.begin(); it != sessions_.end(); ++it)
-        if (it->second.seq < oldest->second.seq) oldest = it;
-      sessions_.erase(oldest);
+    sessions_.erase(cid);
+    size_t total = session_cost_(cid, subs);
+    for (const auto &e : sessions_) total += session_cost_(e.first, e.second.subs);
+    while (!sessions_.empty() && (sessions_.size() >= MAX_SESSIONS || total > MAX_SESSIONS_BYTES || free_memory() < MEM_NEW)) {
+      drop_session_();
+      total = session_cost_(cid, subs);
+      for (const auto &e : sessions_) total += session_cost_(e.first, e.second.subs);
     }
+    if (free_memory() < MEM_NEW) return;
     sessions_[cid] = Session{subs, ++session_seq_};
   }
 
@@ -1058,14 +1212,16 @@ class MqttBroker {
     for (auto &c : clients_) {
       if (!c->connected || c->closing) continue;
       n++;
+      if (list.size() > 250) continue;
       if (!list.empty()) list += ", ";
-      list += c->client_id + (c->ip == "127.0.0.1" ? " (local)" : " (" + c->ip + ")");
+      list += c->client_id + (c->local() ? " (local)" : " (" + c->ip + ")");
     }
     if (list.size() > 250) list = list.substr(0, 247) + "...";
     n_clients_.store(n);
-    char buf[96];
+    char buf[128];
     if (listen_fd_ >= 0)
-      snprintf(buf, sizeof(buf), "Running on port %u - %d of %d clients", (unsigned) active_.port, n, max_clients_);
+      snprintf(buf, sizeof(buf), "Running on port %u - %d of %d clients%s", (unsigned) active_.port, n, max_clients_,
+               mem_refused_ ? ", no memory for more" : "");
     else
       snprintf(buf, sizeof(buf), "Stopped");
     std::lock_guard<std::mutex> l(mtx_);
@@ -1086,7 +1242,6 @@ class MqttBroker {
   std::atomic<bool> running_{false}, task_started_{false};
   std::atomic<uint16_t> port_{0};
   std::atomic<int> n_clients_{0};
-  std::atomic<size_t> n_retained_{0};
   std::atomic<uint32_t> n_messages_{0};
   int max_clients_ = TSTAT_BROKER_MAX_CLIENTS;
 
@@ -1094,10 +1249,10 @@ class MqttBroker {
   BrokerSettings active_;
   int listen_fd_ = -1;
   uint16_t failed_port_ = 0;
-  uint32_t failed_ms_ = 0, retained_warn_ms_ = 0, auto_id_ = 0, session_seq_ = 0;
+  uint32_t failed_ms_ = 0, auto_id_ = 0, session_seq_ = 0, low_since_ = 0, low_wait_ = 0;
+  size_t queued_ = 0, turn_ = 0;
+  bool mem_refused_ = false;  // the last new client was refused for lack of memory
   std::vector<std::unique_ptr<Client>> clients_;
-  std::map<std::string, Retained> retained_;
-  size_t retained_bytes_ = 0;
   std::map<std::string, Session> sessions_;
 };
 

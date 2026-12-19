@@ -18,7 +18,7 @@ CoperniTherm comanda le caldaie OpenTherm, ma finora è stato provato solo con u
 ## Collegamento e impostazioni
 
 1. Collega l'adattatore al termostato ([tabella dei collegamenti](opentherm.md#adattatore-e-collegamenti)) e i suoi due fili OT alla caldaia, con qualsiasi polarità.
-2. In *Settings → Thermostat* imposta **Output = OpenTherm** nel profilo di regolazione attivo, e *Flow temperature minimum* / *maximum* adatte al tuo impianto (circa 40 °C di massimo per i pannelli radianti, 60–70 °C per i radiatori).
+2. In *Settings → Thermostat* accendi **OpenTherm** nel profilo di regolazione attivo, e *Flow temperature minimum* / *maximum* adatte al tuo impianto (circa 40 °C di massimo per i pannelli radianti, 60–70 °C per i radiatori).
 3. Lascia **spente** tutte le opzioni di *Boiler compatibility*: prima guarda come si comporta la caldaia con le impostazioni predefinite.
 
 ## Che cosa controllare

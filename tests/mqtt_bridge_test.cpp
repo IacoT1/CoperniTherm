@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdarg>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -23,13 +24,17 @@ uint32_t esphome::millis() {
   static auto t0 = std::chrono::steady_clock::now();
   return (uint32_t) std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
 }
+static std::mutex g_log_mtx;
+static std::string g_cleaned_log;  // last message about the old retained messages
 void esphome::esp_log_printf_(int, const char *tag, int, const char *fmt, ...) {
+  char buf[512];
   va_list a;
   va_start(a, fmt);
-  printf("    [%s] ", tag);
-  vprintf(fmt, a);
-  printf("\n");
+  vsnprintf(buf, sizeof(buf), fmt, a);
   va_end(a);
+  printf("    [%s] %s\n", tag, buf);
+  std::lock_guard<std::mutex> l(g_log_mtx);
+  if (strstr(buf, "Old retained") != nullptr) g_cleaned_log = buf;
 }
 BaseType_t xTaskCreate(TaskFunction_t fn, const char *, uint32_t, void *arg, unsigned, TaskHandle_t *) {
   std::thread(fn, arg).detach();
@@ -106,7 +111,13 @@ esp_err_t esp_mqtt_client_destroy(esp_mqtt_client_handle_t c) {
   return ESP_OK;
 }
 int esp_mqtt_client_subscribe(esp_mqtt_client_handle_t c, const char *t, int) {
+  std::lock_guard<std::mutex> l(g_mtx);
   c->subs.push_back(t);
+  return 1;
+}
+int esp_mqtt_client_unsubscribe(esp_mqtt_client_handle_t c, const char *t) {
+  std::lock_guard<std::mutex> l(g_mtx);
+  c->subs.erase(std::remove(c->subs.begin(), c->subs.end(), std::string(t)), c->subs.end());
   return 1;
 }
 int esp_mqtt_client_publish(esp_mqtt_client_handle_t, const char *t, const char *d, int len, int q, int r) {
@@ -120,7 +131,7 @@ int esp_mqtt_client_publish(esp_mqtt_client_handle_t, const char *t, const char 
 int esp_mqtt_client_enqueue(esp_mqtt_client_handle_t c, const char *t, const char *d, int len, int q, int r, bool) {
   return esp_mqtt_client_publish(c, t, d, len, q, r);
 }
-static void inject(const std::string &topic, const std::string &payload, size_t chunk = 0) {
+static void inject(const std::string &topic, const std::string &payload, size_t chunk = 0, bool retain = false) {
   if (chunk == 0) chunk = payload.size() ? payload.size() : 1;
   for (size_t off = 0; off < std::max<size_t>(payload.size(), 1); off += chunk) {
     esp_mqtt_event_t ev{};
@@ -131,6 +142,7 @@ static void inject(const std::string &topic, const std::string &payload, size_t 
     ev.data_len = (int) part.size();
     ev.total_data_len = (int) payload.size();
     ev.current_data_offset = (int) off;
+    ev.retain = retain;
     fire(g_last, MQTT_EVENT_DATA, &ev);
   }
 }
@@ -210,7 +222,7 @@ int main() {
   }
   CHECK(g_last->lwt_topic == m.prefix() + "/status", "LWT topic");
   CHECK(g_last->lwt_msg == "{\"status\":\"offline\"}", "LWT payload is a JSON object");
-  CHECK(g_last->subs.size() == 3 && g_last->subs[0] == m.prefix() + "/set/#" && g_last->subs[1] == m.prefix() + "/+/set",
+  CHECK(g_last->subs.size() == 3 + 18 && g_last->subs[0] == m.prefix() + "/set/#" && g_last->subs[1] == m.prefix() + "/+/set",
         "subscriptions");
   CHECK(m.status().rfind("Connected", 0) == 0, "status connected");
 
@@ -224,18 +236,17 @@ int main() {
   inject("home/room/kitchen/sensor", "{\"temperature\": 22.25, \"humidity\": 40}", 7);  // fragmented
   inject(m.prefix() + "/state", "ignored");
   inject(m.prefix() + "/mode/set", "{\"mode\":\"cool\"}");
-  inject(m.prefix() + "/mode", "{\"mode\":\"heat\"}");  // retained state topic: never a command
+  inject(m.prefix() + "/mode", "{\"mode\":\"heat\"}");  // own state topic: never a command
   std::vector<std::pair<std::string, std::string>> got;
   m.drain([&](const std::string &t, const std::string &p) { got.emplace_back(t, p); });
-  CHECK(got.size() == 6, "6 messages drained");
+  CHECK(got.size() == 4, "4 messages drained, the own state topics are not among them");
   std::string key;
   CHECK(got.size() > 0 && m.command_key(got[0].first, key) && key == "setpoint" && got[0].second == "21.5", "set/setpoint");
   CHECK(got.size() > 1 && m.command_key(got[1].first, key) && key.empty(), "bulk set");
   CHECK(got.size() > 2 && m.is_sensor_topic(got[2].first) && got[2].second == "{\"temperature\": 22.25, \"humidity\": 40}",
         "fragmented sensor payload reassembled");
-  CHECK(got.size() > 3 && !m.command_key(got[3].first, key) && !m.is_sensor_topic(got[3].first), "other topic ignored");
-  CHECK(got.size() > 4 && m.command_key(got[4].first, key) && key == "mode", "<base>/mode/set accepted");
-  CHECK(got.size() > 5 && !m.command_key(got[5].first, key), "<base>/mode (state topic) is not a command");
+  CHECK(got.size() > 3 && m.command_key(got[3].first, key) && key == "mode", "<base>/mode/set accepted");
+  CHECK(!m.command_key(m.prefix() + "/mode", key), "<base>/mode (state topic) is not a command");
   CHECK(!m.command_key(m.prefix() + "/a/b/set", key), "nested key rejected");
 
   printf("4) change prefix + TLS -> reconnect\n");
@@ -274,48 +285,90 @@ int main() {
   CHECK(!m.connected() && m.status() == "Disabled" && g_alive == 0, "disabled");
   CHECK(!m.publish("x", "y"), "no publish when disabled");
 
-  printf("6b) retain flag\n");
+  printf("6b) nothing retained; old retained messages deleted\n");
   {
     MqttSettings r;
     r.enabled = true;
     r.host = "10.0.0.7";
+    r.prefix = "home";
+    r.topic_name = "smart-thermostat";
+    r.sensor_topic = "home/room";
     m.configure(r);
     settle(m);
-    CHECK(m.connected() && g_last && g_last->lwt_retain == 1, "retain on: LWT retained");
-    m.take_connected_event();
-    m.flush_clear_retained();
+    CHECK(m.connected() && g_last && g_last->lwt_retain == 0, "last will not retained");
+    auto subscribed = [](const std::string &t) {
+      std::lock_guard<std::mutex> l(g_mtx);
+      return std::find(g_last->subs.begin(), g_last->subs.end(), t) != g_last->subs.end();
+    };
+    const char *old[] = {"status", "state", "config", "schedule", "temperature", "humidity", "pressure", "setpoint", "relay", "profile",
+                         "opentherm", "enabled", "mode", "algorithm", "status_text", "source", "fault", "pid_output"};
+    for (const char *k : old) CHECK(subscribed(std::string("home/smart-thermostat/") + k), k);
+    size_t wild = 0;
+    for (auto &t : g_last->subs) wild += t.find_first_of("+#") != std::string::npos;
+    CHECK(wild == 2, "wildcards only for the commands");
+    {
+      std::lock_guard<std::mutex> l(g_mtx);
+      g_pub.clear(); g_ret.clear();
+    }
+    // the broker delivers what it keeps on the subscribed topics, with the retain flag
+    inject("home/smart-thermostat/state", "{\"temperature\":19.0,\"relay\":\"ON\"}", 9, true);  // in pieces
+    inject("home/smart-thermostat/relay", "{\"relay\":\"ON\"}", 0, true);
+    inject("home/smart-thermostat/relay", "{\"relay\":\"ON\"}", 0, true);
+    inject("home/smart-thermostat/setpoint", "{\"setpoint\":21}");             // live message (its own)
+    inject("home/smart-thermostat/fault", "", 0, true);                        // nothing to delete
+    inject("home/room", "{\"temperature\":20.5}", 0, true);                    // retained message of a sensor
+    inject("home/smart-thermostat/set", "{\"setpoint\":22}", 0, true);         // retained command
+    m.loop();
+    flush_tx(m);
+    {
+      std::lock_guard<std::mutex> l(g_mtx);
+      CHECK(g_pub.size() == 2, "two topics deleted, once each");
+      for (size_t i = 0; i < g_pub.size(); i++)
+        CHECK(g_pub[i].second.empty() && g_ret[i] == 1 && (g_pub[i].first == "home/smart-thermostat/state" || g_pub[i].first == "home/smart-thermostat/relay"),
+              "empty retained message on its own topic");
+    }
+    std::vector<std::string> in;
+    m.drain([&](const std::string &t, const std::string &) { in.push_back(t); });
+    CHECK(in.size() == 2 && in[0] == "home/room" && in[1] == "home/smart-thermostat/set", "sensor and command delivered, not deleted");
+    CHECK(!m.take_cleaned_event(), "still listening");
+    inject("home/smart-thermostat/relay", "{\"relay\":\"ON\"}", 0, true);  // delivered twice: deleted again, counted once
+    for (int i = 0; i < 1100 && subscribed("home/smart-thermostat/state"); i++) {
+      m.loop();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    flush_tx(m);
+    for (const char *k : old) CHECK(!subscribed(std::string("home/smart-thermostat/") + k), k);
+    CHECK(subscribed("home/smart-thermostat/set/#") && subscribed("home/smart-thermostat/+/set") && subscribed("home/room"), "commands and sensor still subscribed");
+    CHECK(m.take_cleaned_event() && !m.take_cleaned_event(), "everything is published again, once");
+    {
+      std::lock_guard<std::mutex> l(g_log_mtx);
+      CHECK(g_cleaned_log.find(" 2 topics of ") != std::string::npos, "log: two topics");
+    }
     g_pub.clear(); g_ret.clear();
     m.publish("state", "{\"a\":1}");
-    m.publish("config", "{\"b\":2}");
+    m.publish_changed("config", "{\"b\":2}");
+    m.publish_changed("mode", "{\"mode\":\"heat\"}");
     m.publish("event", "{\"e\":1}", false);
     flush_tx(m);
-    CHECK(g_ret.size() == 3 && g_ret[0] == 1 && g_ret[1] == 1 && g_ret[2] == 0, "state/config retained, event not");
-    r.retain = false;
-    m.configure(r);
+    CHECK(g_ret.size() == 4 && std::count(g_ret.begin(), g_ret.end(), 0) == 4, "nothing is published as retained");
+    // periodic publication: the live values again, not config and schedule
+    g_pub.clear();
+    m.repeat_state();
+    m.publish_changed("config", "{\"b\":2}");
+    m.publish_changed("mode", "{\"mode\":\"heat\"}");
+    flush_tx(m);
+    CHECK(g_pub.size() == 1 && g_pub[0].first == "home/smart-thermostat/mode", "publish interval: live values repeated");
+    // clean broker: nothing sent, nothing published again
+    g_pub.clear();
+    m.reconnect();
     settle(m);
-    CHECK(m.connected() && g_last->lwt_retain == 0, "retain off: reconnect, LWT not retained");
-    g_pub.clear(); g_ret.clear();
-    CHECK(m.take_connected_event(), "connected event after the change");
-    m.flush_clear_retained();
+    CHECK(subscribed("home/smart-thermostat/state"), "checked at every connection");
+    for (int i = 0; i < 1100 && subscribed("home/smart-thermostat/state"); i++) {
+      m.loop();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     flush_tx(m);
-    int cleared = 0;
-    for (size_t i = 0; i < g_pub.size(); i++)
-      if (g_pub[i].second.empty() && g_ret[i] == 1) cleared++;
-    bool st = false;
-    for (auto &p : g_pub) if (p.first == m.prefix() + "/state" && p.second.empty()) st = true;
-    CHECK(cleared >= 2 && st, "retained state/config deleted from the broker (empty retained payload)");
-    g_pub.clear(); g_ret.clear();
-    m.publish("state", "{\"a\":1}");
-    flush_tx(m);
-    CHECK(g_ret.size() == 1 && g_ret[0] == 0, "state published without retain");
-    r.client_id = "other";
-    m.configure(r);
-    settle(m);
-    g_pub.clear(); g_ret.clear();
-    m.take_connected_event();
-    m.flush_clear_retained();
-    flush_tx(m);
-    CHECK(g_pub.empty(), "no second cleanup on later reconnections");
+    CHECK(!m.take_cleaned_event() && g_pub.size() == 1 && g_pub[0].second == "{\"status\":\"offline\"}" , "clean broker: nothing to delete");
     r.enabled = false;
     m.configure(r);
     settle(m);
@@ -441,7 +494,7 @@ int main() {
     s.prefix = "";
     m.configure(s);
     settle(m);
-    CHECK(m.zone_filter() == "copernitherm/+/zone" && g_last->subs.back() == "copernitherm/+/zone", "automatic prefix: copernitherm/+/zone");
+    CHECK(m.zone_filter() == "copernitherm/+/zone" && std::count(g_last->subs.begin(), g_last->subs.end(), "copernitherm/+/zone") == 1, "automatic prefix: copernitherm/+/zone");
     s.prefix = "/";
     m.configure(s);
     settle(m);

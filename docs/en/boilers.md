@@ -19,7 +19,7 @@ On some boilers **the heating temperature knob of the boiler is a hard limit** (
 
 ## Compatibility options
 
-*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, shown with the OpenTherm output; the names are those of OTGateway. All are off by default: the requests are then those of the OpenTherm specification.
+*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, shown with OpenTherm on; the names are those of OTGateway. All are off by default: the requests are then those of the OpenTherm specification.
 
 | Option (as in OTGateway) | What it changes | MQTT `set` key |
 |---|---|---|

@@ -28,19 +28,19 @@ I collegamenti sono **incrociati**: OUT dell'adattatore all'ingresso del termost
 
 ## Funzionamento
 
-1. *Settings → Thermostat → Output* = **OpenTherm** nel profilo che comanda la caldaia (ad esempio *Boiler*). L'algoritmo passa a **PID** e ci resta finché l'uscita è OpenTherm (se si sceglie *Hysteresis*, il selettore torna su PID entro un secondo).
+1. *Settings → Thermostat → OpenTherm* acceso, nel profilo che comanda la caldaia (ad esempio *Boiler*). L'algoritmo passa a **PID** e ci resta finché OpenTherm è acceso; spegnendolo resta il PID.
 2. *Flow temperature minimum* / *maximum* (*Settings → Thermostat*, chiavi `flow_min` / `flow_max`, default 30 / 60 °C, comuni ai tre profili): uscita PID 0 % = minimo, 100 % = massimo, a passi di 0,1 °C. Come riferimento: circa 40 °C di massimo per i pannelli radianti (comunque entro il limite del massetto), 60–70 °C per i radiatori. Vale anche il limite impostato sulla caldaia.
-3. Senza richiesta di calore (uscita PID sotto lo 0,2 %; riparte sopra l'1 %) il termostato invia mandata **0** e disabilita il riscaldamento: la caldaia si ferma (altri modi di fermarla: *Circuit disabling action* in [Compatibilità delle caldaie](boilers.md#compatibilità-delle-caldaie)). Lo stesso con il termostato spento, guasto del sensore, aggiornamento firmware, reset, protezione termica (Shelly) e in modo *Cooling*: OpenTherm comanda solo il **riscaldamento** (la WebUI lo segnala con un avviso).
+3. Senza richiesta di calore (uscita PID sotto lo 0,2 %; riparte sopra l'1 %) il termostato invia mandata **0** e disabilita il riscaldamento: la caldaia si ferma (altri modi di fermarla: *Circuit disabling action* in [Compatibilità delle caldaie](boilers.md#compatibilità-delle-caldaie)). Lo stesso con il termostato spento, guasto del sensore, aggiornamento firmware, reset, protezione termica (Shelly) e in modo *Cooling*: in questo caso OpenTherm dice solo alla caldaia di non scaldare, mentre il relè e MQTT seguono la richiesta di freddo, ad esempio per una pompa di calore e per delle ventole.
 4. I *Minimum on / off time* del profilo valgono anche qui, sull'abilitazione del riscaldamento; il *PID cycle time* non si usa.
 5. **Auto-tune**: la prova a relè accende la caldaia alla mandata massima e la spegne, poi calcola Kp / Ki / Kd. I parametri dipendono dall'intervallo minimo–massimo: se lo si cambia di molto, conviene ripetere l'auto-tune.
 6. **Acqua calda sanitaria**: resta gestita dalla caldaia con le sue impostazioni (il termostato la lascia sempre abilitata).
-7. Il relè resta aperto e il topic `<base>/relay` resta `OFF`; *Output active* e `demand` indicano la richiesta di calore.
+7. **Relè**: se è acceso anche lui, si chiude da *Relay threshold* in su, e con lui `<base>/relay`; vedi [Uscite](control.md#uscite). *Output active* e `demand` indicano che si chiede calore alla caldaia, anche sotto la soglia. Non collegare il relè e OpenTherm agli stessi morsetti della caldaia.
 
-Senza adattatore, o con un'altra uscita, il componente continua a interrogare la linea senza ricevere risposta: nessun effetto sul resto del termostato, e il log del componente è limitato agli errori (`logs: opentherm: ERROR`). Una lettura che la caldaia non supporta (risposta *Unknown-DataId* o *Data-Invalid*, oppure una mandata di 0 °C) non viene pubblicata, quindi il suo campo resta vuoto invece di mostrare un valore senza senso; una lettura a cui la caldaia non risponde affatto viene esclusa dopo qualche tentativo, così non può fermare gli altri messaggi (vedi [Compatibilità delle caldaie](boilers.md#compatibilità-delle-caldaie)). Se la caldaia non risponde per 30 s, mandata, ritorno, modulazione, fiamma e guasto diventano sconosciuti (vuoti nella WebUI, `unknown` in Home Assistant, `null` su MQTT) finché non risponde di nuovo, così i valori vecchi non vengono mai mostrati come attuali.
+Senza adattatore, o con OpenTherm spento, il componente continua a interrogare la linea senza ricevere risposta: nessun effetto sul resto del termostato, e il log del componente è limitato agli errori (`logs: opentherm: ERROR`). Una lettura che la caldaia non supporta (risposta *Unknown-DataId* o *Data-Invalid*, oppure una mandata di 0 °C) non viene pubblicata, quindi il suo campo resta vuoto invece di mostrare un valore senza senso; una lettura a cui la caldaia non risponde affatto viene esclusa dopo qualche tentativo, così non può fermare gli altri messaggi (vedi [Compatibilità delle caldaie](boilers.md#compatibilità-delle-caldaie)). Se la caldaia non risponde per 30 s, mandata, ritorno, modulazione, fiamma e guasto diventano sconosciuti (vuoti nella WebUI, `unknown` in Home Assistant, `null` su MQTT) finché non risponde di nuovo, così i valori vecchi non vengono mai mostrati come attuali.
 
 ## Stato e letture
 
-*Settings → OpenTherm boiler* (visibile con l'uscita OpenTherm) e le entità di Home Assistant:
+*Settings → OpenTherm boiler* (visibile con OpenTherm acceso) e le entità di Home Assistant:
 
 | Entità | Contenuto |
 |---|---|
@@ -54,9 +54,9 @@ Senza adattatore, o con un'altra uscita, il componente continua a interrogare la
 | *OpenTherm requests*, *OpenTherm missed answers*, *OpenTherm longest status gap* | contatori del collegamento dall'ultimo riavvio: richieste inviate, richieste senza risposta, pausa più lunga tra due risposte di stato negli ultimi minuti (normalmente circa 1 s, vuota finché la caldaia non risponde); disattivati di serie in Home Assistant |
 | *Boiler member ID* | codice MemberID comunicato dalla caldaia (OpenTherm ID 3); disattivato di serie in Home Assistant |
 
-La Home mostra la mandata nel riquadro *Output* (`OpenTherm · flow 44.5 °C · flame on`) e un avviso se la caldaia non risponde o segnala un guasto; con un guasto della caldaia il LED della Shelly lampeggia veloce.
+La Home mostra la mandata nel riquadro *Output* (`OpenTherm · flow 44.5 °C · flame on · relay off`) e un avviso se la caldaia non risponde o segnala un guasto; con un guasto della caldaia il LED della Shelly lampeggia veloce.
 
-MQTT: in `<base>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; gli stessi su `<base>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"output":"opentherm"}`, `{"flow_min":30,"flow_max":55}` e le opzioni di compatibilità qui sotto (`{"ot_immergas_fix":true}`, …).
+MQTT: in `<base>/state` i campi `opentherm` (`unused` / `connected_unused` / `waiting` / `no_response` / `fault` / `ok`), `flow_setpoint`, `boiler_temperature`, `boiler_return`, `boiler_modulation`, `boiler_flame`, `boiler_fault`, `boiler_max_setpoint`, `opentherm_notice`; gli stessi su `<base>/opentherm` a ogni variazione; `flow_setpoint` anche nell'evento `relay`. Comandi: `{"opentherm_enabled":true}`, `{"flow_min":30,"flow_max":55}` e le opzioni di compatibilità qui sotto (`{"ot_immergas_fix":true}`, …).
 
 ## Simulatore di caldaia OpenTherm (banco di prova)
 
@@ -70,7 +70,7 @@ Collegamento diretto GPIO–GPIO, **senza adattatori** (le due schede lavorano a
 | ingresso OpenTherm (`opentherm_in_pin`) | ← 1 kΩ ← | G8 (`out_pin`) |
 | GND | — | GND |
 
-Con due AtomS3 Lite: G8 del termostato su G7 del simulatore, G7 del termostato su G8 del simulatore. Le resistenze proteggono le uscite se due pin si trovassero a pilotare lo stesso filo, ad esempio durante l'avvio o con un pin configurato male. Sul termostato si sceglie l'uscita **OpenTherm** (*Settings → Thermostat → Output*); con un'altra uscita il termostato interroga comunque la caldaia, con il riscaldamento disabilitato.
+Con due AtomS3 Lite: G8 del termostato su G7 del simulatore, G7 del termostato su G8 del simulatore. Le resistenze proteggono le uscite se due pin si trovassero a pilotare lo stesso filo, ad esempio durante l'avvio o con un pin configurato male. Sul termostato si accende **OpenTherm** (*Settings → Thermostat*); con OpenTherm spento il termostato interroga comunque la caldaia, con il riscaldamento disabilitato.
 
 **Shelly**: pin 1 (uscita) e 3 (ingresso) dell'header, GND sul pin 7. La massa della Shelly è il morsetto L e qui viene unita alla massa USB del simulatore, cioè al PC: la Shelly va alimentata **solo in continua** (12 V⎓ oppure 24–48 V⎓) da un alimentatore isolato, **mai dalla rete**.
 

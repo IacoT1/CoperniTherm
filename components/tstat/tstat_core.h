@@ -10,13 +10,15 @@
 //    * AutoTune    - relay (Astrom-Hagglund) auto-tuner with ZN / Tyreus-Luyben /
 //                    no-overshoot tuning rules
 //    * Controller  - hysteresis or PID control, heating or cooling, time-
-//                    proportioning relay for PID, minimum ON / OFF times,
-//                    fail-safe (relay forced OFF on any fault)
+//                    proportioning relay for PID, modulating outputs
+//                    (OpenTherm, radiator valve) with a relay threshold, minimum
+//                    ON / OFF times, fail-safe (outputs forced OFF on any fault)
 //    * led_color() - diagnostic colour of the on-board WS2812 LED
 // =============================================================================
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <utility>
 #include <cmath>
 #include <cstdint>
@@ -573,10 +575,14 @@ struct Settings {
   uint32_t min_off_ms = 60000;
   bool inhibit = false;  // external protection (e.g. device overheating): relay forced OFF
   int profile = 0;       // control profile: a change resets the algorithms and stops the auto-tune
-  // OpenTherm output: always PID, and its output is used as it is (flow
-  // setpoint of a modulating boiler, see flow_setpoint()) instead of being
-  // turned into ON / OFF pulses; relay() is then the heating enable.
-  bool analog = false;
+  // Modulating outputs, together or one at a time: OpenTherm (flow setpoint of the
+  // boiler, see flow_setpoint()) and TRV (opening of a radiator valve).  With either
+  // of them the algorithm is always the PID and its output is used as it is, not
+  // turned into ON / OFF pulses; relay() is then ON from relay_threshold up.
+  bool opentherm = false;
+  bool trv = false;
+  int relay_threshold = 0;  // 0..100 % of PID output; 0 = any request
+  bool modulating() const { return opentherm || trv; }
   // Zone control (tstat_zones.h): this thermostat drives the boiler for the
   // rooms, so the output follows the zones besides (or instead of) its own room.
   bool zones = false;
@@ -590,13 +596,16 @@ class Controller {
  public:
   static constexpr uint32_t PID_PERIOD_MS = 10000;
   static constexpr uint32_t STARTUP_GRACE_MS = 20000;
+  // the relay switches OFF this many points of PID output below the threshold: a sensor
+  // with 0.1 degC steps moves the output by a few points at a time
+  static constexpr int THRESHOLD_BAND = 5;
 
   Pid pid;
   AutoTune tune;
 
   void begin(uint32_t now) {
     boot_ms_ = now;
-    last_change_ = now;  // treat boot as a relay change (compressor protection)
+    relay_.since = boiler_.since = now;  // treat boot as a change (compressor protection)
     cycle_start_ = now;
     begun_ = true;
   }
@@ -618,10 +627,6 @@ class Controller {
       tune.reject("no valid temperature");
       return "no valid temperature";
     }
-    if (s.analog && s.dir != DIR_HEAT) {
-      tune.reject("OpenTherm only heats");
-      return "OpenTherm only heats";
-    }
     tune.start(now, s.setpoint, s.dir == DIR_HEAT ? 1.0f : -1.0f, noiseband, rule, rise_ms, fall_ms, cycles);
     return nullptr;
   }
@@ -631,7 +636,8 @@ class Controller {
   void tick(uint32_t now, float temp, const Settings &in) {
     if (!begun_) begin(now);
     Settings s = in;
-    if (s.analog) s.algo = ALGO_PID;  // OpenTherm always modulates
+    const bool mod = s.modulating();
+    if (mod) s.algo = ALGO_PID;
     const bool own = !s.zones || s.own_room;  // the room of this thermostat counts
     const bool valid = plausible_temperature(temp);
     if (valid) had_valid_ = true;
@@ -642,11 +648,10 @@ class Controller {
 
     // ---- configuration changes -> bumpless reset of the algorithms
     if (!init_ || s.dir != last_.dir || s.algo != last_.algo || s.enabled != last_.enabled || s.profile != last_.profile ||
-        s.analog != last_.analog) {
+        mod != last_.modulating()) {
       pid.reset();
       pid_first_ = true;
-      hyst_ = relay_;
-      analog_on_ = relay_;
+      hyst_ = any_on_ = level_on_ = relay_.on;
       cycle_start_ = now;
       if (init_ && (s.dir != last_.dir)) tune.abort("operating mode changed");
       if (init_ && (s.profile != last_.profile)) tune.abort("control profile changed");
@@ -663,10 +668,9 @@ class Controller {
     pid.ki = s.ki;
     pid.kd = s.kd;
 
-    bool want = false;
-    // OpenTherm drives a boiler: in Cooling mode it never asks for heat
-    const bool ot_cool = s.analog && s.dir != DIR_HEAT;
-    const bool block = !s.enabled || s.inhibit || ot_cool;
+    bool want = false;       // relay, MQTT "relay" topic, request of this zone
+    bool want_heat = false;  // OpenTherm: heating enabled
+    const bool block = !s.enabled || s.inhibit;
     const bool own_ok = own && valid && !block;
     const bool zone = s.zones && s.zone_demand && !block;
     // no temperature of the own room: OFF at once, unless a zone asks for heat
@@ -674,7 +678,7 @@ class Controller {
     pid_active_ = own && (s.algo == ALGO_PID) && !tune.running();
     if (own_ok) {
       if (tune.running()) {
-        want = tune.step(now, temp);
+        want = want_heat = tune.step(now, temp);
       } else if (s.algo == ALGO_HYSTERESIS) {
         const float e = sign * (s.setpoint - temp);
         const float half = std::max(0.05f, s.hysteresis) / 2.0f;
@@ -691,7 +695,12 @@ class Controller {
           last_pid_ = now;
           pid_first_ = false;
         }
-        want = s.analog ? analog_demand_(u_) : pwm_(now, u_, s);
+        if (mod) {
+          want_heat = any_demand_(u_);
+          want = level_demand_(u_, s.relay_threshold);
+        } else {
+          want = pwm_(now, u_, s);
+        }
       }
     } else {
       if (!s.enabled || !own) {
@@ -699,45 +708,37 @@ class Controller {
         pid_first_ = true;
       }
       u_ = 0;
-      hyst_ = false;
-      analog_on_ = false;
+      hyst_ = any_on_ = level_on_ = false;
     }
     // ---- heat asked to the boiler: the most demanding between own room and zones
     zones_ = s.zones;
     heat_ = own_ok ? (pid_active_ ? clampv(u_, 0.0f, 1.0f) : (want ? 1.0f : 0.0f)) : 0.0f;
-    if (zone) {
-      want = true;
+    if (zone) {  // a calling zone counts as it is: the threshold is the one of the own room
+      want = want_heat = true;
       heat_ = std::max(heat_, clampv(s.zone_output, 0.0f, 1.0f));
     }
     demand_ = want;
 
-    // ---- relay gate: fail-safe and minimum ON / OFF times
-    const bool before = relay_;
-    if (force_off) {
-      relay_ = false;
-    } else if (want != relay_) {
-      const uint32_t since = elapsed_ms(now, last_change_);
-      if (want && since >= s.min_off_ms) relay_ = true;
-      if (!want && since >= s.min_on_ms) relay_ = false;
-    }
-    if (relay_ != before) last_change_ = now;
-    changed_ = relay_ != before;
-    blocked_ = (want != relay_);
+    // ---- outputs: fail-safe and minimum ON / OFF times.  OpenTherm drives a boiler:
+    // in Cooling mode the boiler stays off, the relay and MQTT follow the request
+    const bool r = relay_.step(now, want, force_off, s);
+    const bool b = boiler_.step(now, want_heat, force_off || !s.opentherm || s.dir != DIR_HEAT, s);
+    changed_ = r || b;
 
     // ---- status
     if (s.inhibit)
       status_ = ST_OVERHEAT;
-    else if (starting_ && !relay_)  // relay_ can be on here only for the zones
+    else if (starting_ && !active())  // active here only for the zones
       status_ = ST_STARTING;
-    else if (fault_ && !relay_)
+    else if (fault_ && !active())
       status_ = ST_FAULT;
     else if (!s.enabled)
       status_ = ST_OFF;
     else if (tune.running())
       status_ = ST_AUTOTUNE;
-    else if (relay_)
+    else if (active())
       status_ = (s.dir == DIR_HEAT) ? ST_HEATING : ST_COOLING;
-    else if (want && blocked_)
+    else if (want || (want_heat && s.opentherm && s.dir == DIR_HEAT))  // held by the minimum OFF time
       status_ = ST_WAITING;
     else if (s.zones && s.zone_pending)
       status_ = ST_VALVES;
@@ -745,8 +746,13 @@ class Controller {
       status_ = ST_IDLE;
   }
 
-  bool relay() const { return relay_; }
-  bool relay_changed() const { return changed_; }
+  // request sent to the relay, to the MQTT "relay" topic and to the boiler of the zones
+  bool relay() const { return relay_.on; }
+  // OpenTherm: heating of the boiler enabled
+  bool boiler() const { return boiler_.on; }
+  // at least one output is working; relay() can still be below its threshold
+  bool active() const { return relay_.on || boiler_.on; }
+  bool output_changed() const { return changed_; }
   bool demand() const { return demand_; }
   bool fault() const { return fault_; }
   bool starting() const { return starting_; }
@@ -760,7 +766,7 @@ class Controller {
   // enabled by the minimum ON time, the extremes of the range.  With zone
   // control the flow follows the most demanding zone.
   float flow_setpoint(float tmin, float tmax) const {
-    if (!relay_) return 0.0f;
+    if (!boiler_.on) return 0.0f;
     if (tmax < tmin) std::swap(tmin, tmax);
     if (!pid_active_ && !zones_) return tmax;
     const float t = tmin + heat_ * (tmax - tmin);
@@ -768,13 +774,39 @@ class Controller {
   }
 
  protected:
-  // modulating output: heating enabled from 1 % of PID output, disabled at 0.2 %
-  bool analog_demand_(float u) {
+  // ON / OFF output with minimum times; `off` = OFF at once (faults, thermostat off)
+  struct Gate {
+    bool on = false;
+    uint32_t since = 0;
+    bool step(uint32_t now, bool want, bool off, const Settings &s) {  // true = changed
+      const bool before = on;
+      if (off)
+        on = false;
+      else if (want != on && elapsed_ms(now, since) >= (want ? s.min_off_ms : s.min_on_ms))
+        on = want;
+      if (on != before) since = now;
+      return on != before;
+    }
+  };
+  // modulating outputs: any request = from 1 % of PID output, down to 0.2 %
+  bool any_demand_(float u) {
     if (u >= 0.01f)
-      analog_on_ = true;
+      any_on_ = true;
     else if (u <= 0.002f)
-      analog_on_ = false;
-    return analog_on_;
+      any_on_ = false;
+    return any_on_;
+  }
+  // relay threshold: ON from `percent` of PID output, OFF from THRESHOLD_BAND points below;
+  // 0 and 1 % = any request
+  bool level_demand_(float u, int percent) {
+    const float v = 100.0f * u;
+    if (percent <= 1)
+      level_on_ = any_on_;
+    else if (v >= (float) percent - 0.05f)
+      level_on_ = true;
+    else if (v <= std::max(0.2f, (float) (percent - THRESHOLD_BAND)))
+      level_on_ = false;
+    return level_on_;
   }
   bool pwm_(uint32_t now, float u, const Settings &s) {
     const uint32_t cycle = std::max<uint32_t>(s.cycle_ms, 10000);
@@ -792,9 +824,10 @@ class Controller {
 
   bool begun_ = false, init_ = false;
   Settings last_{};
-  uint32_t boot_ms_ = 0, last_change_ = 0, cycle_start_ = 0, last_pid_ = 0;
+  uint32_t boot_ms_ = 0, cycle_start_ = 0, last_pid_ = 0;
   bool pid_first_ = true;
-  bool relay_ = false, changed_ = false, blocked_ = false, demand_ = false, hyst_ = false, analog_on_ = false;
+  Gate relay_, boiler_;
+  bool changed_ = false, demand_ = false, hyst_ = false, any_on_ = false, level_on_ = false;
   bool fault_ = false, starting_ = true, pid_active_ = false, had_valid_ = false;
   bool zones_ = false;
   float u_ = 0, heat_ = 0;  // own PID output; heat asked to the boiler (own room and zones)
@@ -1408,16 +1441,28 @@ class Chrono {
 };
 
 // ------------------------------------------------------- control profiles --
-// A profile keeps the control parameters and the output used, so that one
+// A profile keeps the control parameters and the outputs used, so that one
 // thermostat can drive e.g. a heat pump (through MQTT) or a boiler (relay)
 // with settings suited to each.  The entities always show the ACTIVE profile;
 // every profile is stored as one line of text (format_profile).
-enum OutputRoute : uint8_t { OUT_RELAY = 0, OUT_MQTT = 1, OUT_BOTH = 2, OUT_OPENTHERM = 3 };
-inline bool route_relay(int o) { return o == OUT_RELAY || o == OUT_BOTH; }
-inline bool route_mqtt(int o) { return o == OUT_MQTT || o == OUT_BOTH; }
-inline bool route_opentherm(int o) { return o == OUT_OPENTHERM; }
-inline const char *output_key(int o) {
-  return o == OUT_RELAY ? "relay" : (o == OUT_MQTT ? "mqtt" : (o == OUT_OPENTHERM ? "opentherm" : "both"));
+// The request always goes to the MQTT "relay" topic too.
+//
+// "output" key of the MQTT messages, as before v1.15.0, when one output was chosen
+// from a list: relay, mqtt, both or opentherm.  The same words are still accepted.
+inline const char *output_key(bool relay, bool opentherm) { return opentherm ? "opentherm" : (relay ? "both" : "mqtt"); }
+inline bool parse_output(const std::string &in, bool &relay, bool &opentherm) {
+  std::string k;
+  for (char c : in)
+    if (c != ' ') k += (char) std::tolower((unsigned char) c);
+  if (k == "relay" || k == "0" || k == "both" || k == "2" || k == "relay+mqtt" || k == "relay_mqtt")
+    relay = true, opentherm = false;
+  else if (k == "mqtt" || k == "1")
+    relay = opentherm = false;
+  else if (k == "opentherm" || k == "ot" || k == "3")
+    relay = false, opentherm = true;
+  else
+    return false;
+  return true;
 }
 // Control algorithm for the "Output ON / OFF" log line; with the PID also its
 // output (what the time-proportioning was asked for), when known.
@@ -1428,24 +1473,19 @@ inline std::string control_text(int algo, float pid_output) {
   std::snprintf(b, sizeof(b), "PID %.1f %%", 100.0f * pid_output);
   return b;
 }
-// Where the controller output went, for the "Output ON / OFF" log line: only the
-// channels of the active route; with OpenTherm the flow setpoint sent to the boiler
-// (the relay and the MQTT "relay" topic are not used there).
-inline std::string output_where(int route, bool relay_on, bool mqtt_on, float flow_sp) {
-  char b[64];
-  if (route_opentherm(route)) {
-    if (flow_sp > 0)
-      std::snprintf(b, sizeof(b), "OpenTherm, flow setpoint %.1f C", flow_sp);
-    else
-      std::snprintf(b, sizeof(b), "OpenTherm, heating off");
-  } else if (route == OUT_RELAY) {
-    std::snprintf(b, sizeof(b), "relay %s", relay_on ? "ON" : "OFF");
-  } else if (route == OUT_MQTT) {
-    std::snprintf(b, sizeof(b), "MQTT %s", mqtt_on ? "ON" : "OFF");
-  } else {
-    std::snprintf(b, sizeof(b), "relay %s, MQTT %s", relay_on ? "ON" : "OFF", mqtt_on ? "ON" : "OFF");
+// Outputs for the "Output ON / OFF" log line: the relay only if this profile uses it,
+// with OpenTherm the flow setpoint sent to the boiler.
+inline std::string output_where(bool relay_used, bool relay_on, bool mqtt_on, bool opentherm, float flow_sp) {
+  std::string o = relay_used ? std::string("relay ") + (relay_on ? "ON" : "OFF") + ", " : std::string();
+  o += std::string("MQTT ") + (mqtt_on ? "ON" : "OFF");
+  if (opentherm && flow_sp > 0) {
+    char b[48];
+    std::snprintf(b, sizeof(b), ", OpenTherm flow setpoint %.1f C", flow_sp);
+    o += b;
+  } else if (opentherm) {
+    o += ", OpenTherm heating off";
   }
-  return b;
+  return o;
 }
 
 enum ProfileId : uint8_t { PROFILE_HEAT_PUMP = 0, PROFILE_BOILER = 1, PROFILE_CUSTOM = 2, PROFILE_COUNT = 3 };
@@ -1455,7 +1495,8 @@ inline const char *profile_key(int p) {
 
 struct ControlProfile {
   int algorithm = ALGO_HYSTERESIS;
-  int output = OUT_BOTH;
+  bool relay = true, opentherm = false, trv = false;  // outputs used, besides MQTT
+  int relay_threshold = 0;                            // %, with OpenTherm or TRV
   float hysteresis = 0.5f;
   float kp = 0.5f, ki = 0.0005f, kd = 0.0f;
   float cycle_min = 10.0f;               // PID cycle time
@@ -1467,7 +1508,7 @@ struct ControlProfile {
   // keep every value inside the range of its entity
   void clamp() {
     algorithm = clampv(algorithm, 0, 1);
-    output = clampv(output, 0, 3);
+    relay_threshold = clampv(relay_threshold, 0, 100);
     hysteresis = clampv(hysteresis, 0.1f, 5.0f);
     kp = clampv(kp, 0.0f, 100.0f);
     ki = clampv(ki, 0.0f, 1.0f);
@@ -1483,13 +1524,13 @@ struct ControlProfile {
   }
 };
 
-// Factory values.  Custom = the historical defaults (relay + MQTT), so that an
-// update from an older firmware keeps working exactly as before.
+// Factory values.  Custom = the historical defaults, so that an update from an
+// older firmware keeps working exactly as before.
 inline ControlProfile default_profile(int p) {
   ControlProfile c;
   if (p == PROFILE_HEAT_PUMP) {
     // on/off compressor behind a water circuit: few long cycles
-    c.output = OUT_MQTT;
+    c.relay = false;  // driven over MQTT
     c.hysteresis = 0.3f;
     c.cycle_min = 60.0f;  // with 15 + 15 min minimum times: usable PID output 25-75 %
     c.min_on_s = 900.0f;
@@ -1497,50 +1538,64 @@ inline ControlProfile default_profile(int p) {
     c.tune_rise_h = 8.0f;
     c.tune_fall_h = 8.0f;
     c.tune_cycles = 2;
-  } else if (p == PROFILE_BOILER) {
-    c.output = OUT_RELAY;
   }
   return c;
 }
 
-// "1,algo,output,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles"
+// "2,algo,outputs,threshold,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles"
+// outputs = 1 relay + 2 OpenTherm + 4 TRV.  Before v1.15.0: "1,algo,output,hyst,...",
+// output = 0 relay, 1 MQTT, 2 both, 3 OpenTherm
 inline std::string format_profile(const ControlProfile &c) {
   char b[200];
-  std::snprintf(b, sizeof(b), "1,%d,%d,%.1f,%.4f,%.6f,%.2f,%.0f,%.0f,%.0f,%d,%.2f,%.0f,%.0f,%d", c.algorithm, c.output,
-                c.hysteresis, c.kp, c.ki, c.kd, c.cycle_min, c.min_on_s, c.min_off_s, c.tune_rule, c.tune_band,
-                c.tune_rise_h, c.tune_fall_h, c.tune_cycles);
+  std::snprintf(b, sizeof(b), "2,%d,%d,%d,%.1f,%.4f,%.6f,%.2f,%.0f,%.0f,%.0f,%d,%.2f,%.0f,%.0f,%d", c.algorithm,
+                (c.relay ? 1 : 0) | (c.opentherm ? 2 : 0) | (c.trv ? 4 : 0), c.relay_threshold, c.hysteresis, c.kp, c.ki,
+                c.kd, c.cycle_min, c.min_on_s, c.min_off_s, c.tune_rule, c.tune_band, c.tune_rise_h, c.tune_fall_h,
+                c.tune_cycles);
   return b;
 }
 inline bool parse_profile(const std::string &in, ControlProfile &out) {
-  float v[15];
+  static constexpr int MAX = 16;
+  float f[MAX];
   int n = 0;
   const char *p = in.c_str();
-  while (*p && n < 15) {
+  while (*p && n < MAX) {
     char *end = nullptr;
-    const float f = std::strtof(p, &end);
-    if (end == p || std::isnan(f) || std::isinf(f)) return false;
-    v[n++] = f;
+    const float x = std::strtof(p, &end);
+    if (end == p || std::isnan(x) || std::isinf(x)) return false;
+    f[n++] = x;
     p = end;
     while (*p == ' ') p++;
     if (*p == ',') p++;
     else if (*p) return false;
   }
-  if (n != 15 || *p || (int) v[0] != 1) return false;
+  if (*p || n < 1) return false;
+  const int version = (int) f[0];
+  if (!(version == 1 && n == 15) && !(version == 2 && n == 16)) return false;
   ControlProfile c;
-  c.algorithm = (int) std::lround(v[1]);
-  c.output = (int) std::lround(v[2]);
-  c.hysteresis = v[3];
-  c.kp = v[4];
-  c.ki = v[5];
-  c.kd = v[6];
-  c.cycle_min = v[7];
-  c.min_on_s = v[8];
-  c.min_off_s = v[9];
-  c.tune_rule = (int) std::lround(v[10]);
-  c.tune_band = v[11];
-  c.tune_rise_h = v[12];
-  c.tune_fall_h = v[13];
-  c.tune_cycles = (int) std::lround(v[14]);
+  c.algorithm = (int) std::lround(f[1]);
+  const int o = (int) std::lround(clampv(f[2], 0.0f, 7.0f));
+  const float *v = f + 3;  // what follows the outputs
+  if (version == 1) {
+    c.relay = o == 0 || o == 2;
+    c.opentherm = o >= 3;
+  } else {
+    c.relay = o & 1;
+    c.opentherm = o & 2;
+    c.trv = o & 4;
+    c.relay_threshold = (int) std::lround(clampv(*v++, 0.0f, 100.0f));
+  }
+  c.hysteresis = v[0];
+  c.kp = v[1];
+  c.ki = v[2];
+  c.kd = v[3];
+  c.cycle_min = v[4];
+  c.min_on_s = v[5];
+  c.min_off_s = v[6];
+  c.tune_rule = (int) std::lround(v[7]);
+  c.tune_band = v[8];
+  c.tune_rise_h = v[9];
+  c.tune_fall_h = v[10];
+  c.tune_cycles = (int) std::lround(v[11]);
   c.clamp();
   out = c;
   return true;

@@ -69,7 +69,7 @@ struct Boiler {
   }
   void step() {
     z.update(g_now, valve_ms);
-    call = z.evaluate(s.dir == DIR_COOL, c.relay());
+    call = z.evaluate(s.dir == DIR_COOL, c.active());
     s.zone_demand = call.want;
     s.zone_pending = call.pending;
     s.zone_output = call.output;
@@ -271,7 +271,7 @@ int main() {
   {
     Boiler b;
     b.valve_ms = 0;
-    b.s.analog = true;
+    b.s.opentherm = true;
     CHECK(b.c.flow_setpoint(30, 60) == 0, "no request: 0");
     b.run(100, [&] { b.say("a", true, 20); b.say("b", true, 60); b.say("c", false, 90); });
     CHECK(std::fabs(b.c.flow_setpoint(30, 60) - 48.0f) < 0.01f, "60 %% of 30..60 = 48 (%.1f)", b.c.flow_setpoint(30, 60));
@@ -279,6 +279,25 @@ int main() {
     CHECK(std::fabs(b.c.flow_setpoint(30, 60) - 36.0f) < 0.01f, "20 %% = 36 (%.1f)", b.c.flow_setpoint(30, 60));
     b.run(40, [&] { b.say("a", false, 0); });
     CHECK(b.c.flow_setpoint(30, 60) == 0, "nobody asks: 0");
+    // own room too, with a relay threshold: it applies to the own room, a zone always counts
+    b.s.own_room = true;
+    b.s.setpoint = 20;
+    b.s.kp = 1;
+    b.s.ki = 0;
+    b.s.relay_threshold = 30;
+    b.valve_ms = 180000;
+    b.temp = 19.9f;  // 10 % of PID output
+    b.run(100, [&] { b.say("a", false, 0); });
+    CHECK(b.c.boiler() && !b.c.relay() && std::fabs(b.c.flow_setpoint(30, 60) - 33.0f) < 0.1f, "own room at 10 %%: the boiler heats, the relay waits for 30 %%");
+    b.run(100, [&] { b.say("a", true, 20); });
+    CHECK(b.c.relay() && b.call.want && std::fabs(b.c.flow_setpoint(30, 60) - 36.0f) < 0.1f, "a zone asks: relay ON, no wait because the boiler is running");
+    b.s.opentherm = false;
+    b.s.trv = true;
+    b.run(100, [&] { b.say("a", false, 0); });
+    CHECK(!b.c.active() && b.c.flow_setpoint(30, 60) == 0, "valve of the own room at 10 %%: the boiler does not start");
+    b.temp = 19.6f;  // 40 %
+    b.run(100, [&] { b.say("a", false, 0); });
+    CHECK(b.c.relay() && std::fabs(b.c.heat_output() - 0.4f) < 0.01f, "valve at 40 %%: relay ON");
   }
 
   printf("10) auto-tune not with zone control\n");
@@ -300,16 +319,16 @@ int main() {
   printf("11) list, full house and texts\n");
   {
     Zones z;
-    for (int i = 0; i < 16; i++) z.message("t" + std::to_string(i), zone_message("Z" + std::to_string(i), i % 2, 0.5f, false, 20, 21), g_now);
+    for (int i = 0; i < 32; i++) z.message("t" + std::to_string(i), zone_message("Z" + std::to_string(i), i % 2, 0.5f, false, 20, 21), g_now);
     z.message("extra", zone_message("Extra", true, 1, false, 20, 21), g_now);
-    CHECK(z.size() == 16 && logged("the list is full"), "at most 16 zones");
+    CHECK(z.size() == 32 && logged("the list is full"), "at most 32 zones");
     g_now += 121000;
-    for (int i = 1; i < 16; i++) z.message("t" + std::to_string(i), zone_message("Z" + std::to_string(i), i % 2, 0.5f, false, 20, 21), g_now);
+    for (int i = 1; i < 32; i++) z.message("t" + std::to_string(i), zone_message("Z" + std::to_string(i), i % 2, 0.5f, false, 20, 21), g_now);
     z.update(g_now, 0);
     z.message("extra", zone_message("Extra", true, 1, false, 20, 21), g_now);
-    CHECK(z.size() == 16 && z.list(g_now, false).find("Extra|on|100|20.0|21.0|0") != std::string::npos, "a lost zone gives its place");
+    CHECK(z.size() == 32 && z.list(g_now, false).find("Extra|on|100|20.0|21.0|0") != std::string::npos, "a lost zone gives its place");
     const size_t len = z.list(g_now, false).size();
-    CHECK(len < 600, "list of 16 zones: %u characters", (unsigned) len);
+    CHECK(len < 1200, "list of 32 zones: %u characters", (unsigned) len);
     g_now += Zones::FORGET_MS + 1000;
     z.update(g_now, 0);
     CHECK(z.size() == 0, "lost zones forgotten after a day");

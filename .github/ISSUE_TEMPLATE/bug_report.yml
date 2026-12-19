@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: Firmware version and ESPHome version
-      placeholder: "1.14.0, ESPHome 2026.12.1"
+      placeholder: "1.15.0, ESPHome 2026.12.1"
     validations:
       required: true
   - type: textarea

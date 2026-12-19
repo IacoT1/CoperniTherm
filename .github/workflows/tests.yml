@@ -1,4 +1,5 @@
-# Runs the tests of the project on every push and pull request:
+# Runs the tests of the project on every push to main and on every pull request
+# (not on the tags: a release is made from a commit already tested):
 #  - host tests: control logic (thermal simulation), MQTT bridge, Ecowitt HTTP
 #    receiver, MQTT server on real sockets, OpenTherm boiler simulator, YAML
 #    lambdas type-checked against ESPHome interfaces
@@ -9,6 +10,7 @@ name: tests
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

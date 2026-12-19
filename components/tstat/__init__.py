@@ -35,6 +35,9 @@ def _require_esp32(config):
 
 
 CONF_MQTT_SERVER_MAX_CLIENTS = "mqtt_server_max_clients"
+# ESP-IDF handles 64 file descriptors in all: with 32 clients the sockets of the
+# firmware are 58 (MqttBroker::MAX_CLIENTS_LIMIT)
+MQTT_SERVER_MAX_CLIENTS = 32
 
 # esp-mqtt for ESP-IDF 6: the same version used by ESPHome's mqtt component
 MQTT_COMPONENT = "espressif/mqtt"
@@ -46,7 +49,7 @@ def _consume_sockets(config):
     receiver (listener + control + 2 connections) and by the built-in MQTT
     server (listener + max clients + 1 refused connection), so that ESPHome
     sizes CONFIG_LWIP_MAX_SOCKETS accordingly (Socket Consumption API)."""
-    clients = config.get(CONF_MQTT_SERVER_MAX_CLIENTS, 16)
+    clients = config.get(CONF_MQTT_SERVER_MAX_CLIENTS, MQTT_SERVER_MAX_CLIENTS)
     try:
         from esphome.components import socket
 
@@ -63,7 +66,7 @@ def _consume_sockets(config):
 
 
 CONFIG_SCHEMA = cv.All(
-    cv.Schema({cv.Optional(CONF_MQTT_SERVER_MAX_CLIENTS, default=16): cv.int_range(min=1, max=16)}),
+    cv.Schema({cv.Optional(CONF_MQTT_SERVER_MAX_CLIENTS, default=MQTT_SERVER_MAX_CLIENTS): cv.int_range(min=1, max=MQTT_SERVER_MAX_CLIENTS)}),
     _require_esp32,
     _consume_sockets,
 )
@@ -169,7 +172,8 @@ async def to_code(config):
     _sdkconfig("CONFIG_ESP_TLS_INSECURE", True)
     _sdkconfig("CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", True)
     # TCP connections: web UI, API, OTA, MQTT client, Ecowitt receiver, up to
-    # 16 MQTT server clients and the loopback link (two ends) of the local
+    # 32 MQTT server clients and the loopback link (two ends) of the local
     # client. lwIP allocates them from the heap only when used.
-    _sdkconfig("CONFIG_LWIP_MAX_ACTIVE_TCP", 40)
+    _sdkconfig("CONFIG_LWIP_MAX_ACTIVE_TCP", 56)
+    _sdkconfig("CONFIG_LWIP_SO_LINGER", True)  # the MQTT server frees at once the memory of a client that does not read
     _sdkconfig("CONFIG_LWIP_NETIF_LOOPBACK", True)  # 127.0.0.1 (ESP-IDF default)

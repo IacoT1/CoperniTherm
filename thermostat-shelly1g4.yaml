@@ -24,7 +24,7 @@
 #  * Hysteresis or PID control (with relay auto-tune), heating or cooling
 #  * Runtime-configurable MQTT broker / credentials / TLS / topic prefix with
 #    dedicated custom topics; Home Assistant via the native ESPHome API
-#  * Built-in MQTT server (broker, up to 16 clients) for multi-zone houses
+#  * Built-in MQTT server (broker, up to 32 clients) for multi-zone houses
 #    without one; relay logic selectable (normal / inverted)
 #  * Physical factory-reset button (the small button on the Shelly)
 # =============================================================================
@@ -72,7 +72,7 @@ esphome:
   comment: "Thermostat Shelly 1 Gen4 - MQTT / Ecowitt / ENV III sensor, hysteresis / PID"
   project:
     name: "custom.thermostat-shelly1g4"
-    version: "1.14.0"
+    version: "1.15.0"
   on_boot:
     - priority: 600
       then:
@@ -110,6 +110,14 @@ esphome:
             pb.restore(tstat::PROFILE_HEAT_PUMP, id(profile_data_heat_pump).state);
             pb.restore(tstat::PROFILE_BOILER, id(profile_data_boiler).state);
             pb.restore(tstat::PROFILE_CUSTOM, id(profile_data_custom).state);
+            // First start of v1.15.0 or later: the "Output" chosen before is in the stored
+            // text of the active profile (no text = factory values = relay and MQTT).
+            if (id(settings_version) < 3) {
+              id(settings_version) = 3;
+              const auto &p = pb.p[tstat::clampv((int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM), 0, tstat::PROFILE_COUNT - 1)];
+              if (p.relay) id(output_relay).turn_on(); else id(output_relay).turn_off();
+              if (p.opentherm) id(output_opentherm).turn_on(); else id(output_opentherm).turn_off();
+            }
             id(profile_apply).execute((int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM));
   on_shutdown:
     - then:
@@ -130,13 +138,13 @@ external_components:
     components: [tstat]
 
 tstat:
-  mqtt_server_max_clients: 16      # built-in MQTT server: clients accepted (1-16)
+  mqtt_server_max_clients: 32      # built-in MQTT server: clients accepted (1-32)
 
 # OpenTherm master for modulating boilers, through an adapter such as Ihor
 # Melnyk's OpenTherm Adapter (its OUT to opentherm_in_pin, its IN to
-# opentherm_out_pin). Used when the Output of the active control profile is
-# "OpenTherm": the PID gives the flow temperature. Otherwise, or without an
-# adapter, the boiler is sent setpoint 0 = central heating off.
+# opentherm_out_pin). Used when "OpenTherm output" is on in the active control
+# profile: the PID gives the flow temperature. Otherwise, in Cooling mode, or
+# without an adapter, the boiler is sent setpoint 0 = central heating off.
 opentherm:
   id: ot_hub
   in_pin:
@@ -298,7 +306,7 @@ i2c:
   frequency: 100kHz
 
 globals:
-  - id: settings_version           # 2 = separate topic prefix and name (tstat::split_topic)
+  - id: settings_version           # 2 = separate topic prefix and name (tstat::split_topic); 3 = one switch per output
     type: int
     restore_value: true
     initial_value: "0"
@@ -595,6 +603,28 @@ sensor:
     name: "Uptime"
     entity_category: diagnostic
     update_interval: 60s
+
+  # internal RAM: free now and the lowest value since the start
+  - platform: template
+    id: memory_free
+    name: "Free memory"
+    icon: mdi:memory
+    unit_of_measurement: "kB"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    state_class: measurement
+    update_interval: 60s
+    lambda: return tstat::free_memory() / 1000.0f;
+  - platform: template
+    id: memory_lowest
+    name: "Lowest free memory"
+    icon: mdi:memory
+    unit_of_measurement: "kB"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    state_class: measurement
+    update_interval: 60s
+    lambda: return tstat::lowest_free_memory() / 1000.0f;
 
 binary_sensor:
   - platform: opentherm
@@ -1012,18 +1042,37 @@ switch:
     on_turn_off:
       - script.execute: config_changed
 
-  # retain flag of the state / config / status topics (event is never retained)
+  # Outputs of the active control profile. The request always goes to the MQTT
+  # "relay" topic too. With OpenTherm the PID output is used as it is, and the relay
+  # switches on from "Relay threshold" up; without it the relay follows the selected
+  # algorithm (hysteresis, or pulses of the PID).
   - platform: template
-    id: mqtt_retain
-    name: "MQTT retain"
-    icon: mdi:pin
+    id: output_relay
+    name: "Relay output"
+    icon: mdi:electric-switch
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
     on_turn_on:
-      - script.execute: mqtt_apply
-    on_turn_off:                   # the topics retained so far are deleted from the broker
-      - script.execute: mqtt_apply
+      - script.execute: state_changed
+    on_turn_off:
+      - script.execute: state_changed
+
+  - platform: template
+    id: output_opentherm
+    name: "OpenTherm output"
+    icon: mdi:fire
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: |-
+          // OpenTherm modulates the boiler: it always works with the PID
+          if (id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
+            id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
+      - script.execute: state_changed
+    on_turn_off:                   # the algorithm stays as it is
+      - script.execute: state_changed
 
   # Built-in MQTT server (broker) for houses without one: enable it on ONE
   # thermostat; the Ecowitt gateway and the other thermostats connect to it,
@@ -1054,7 +1103,7 @@ switch:
     on_turn_off:
       - script.execute: config_changed
 
-  # On the thermostat wired to the boiler: its output follows the zones
+  # On the thermostat wired to the boiler: its outputs follow the zones
   - platform: template
     id: zone_control
     name: "Zone control"
@@ -1099,6 +1148,24 @@ switch:
       - script.execute: config_changed
 
 number:
+  # OpenTherm: PID output from which the relay (and the MQTT "relay" topic) is ON;
+  # it goes OFF 5 points below (Controller::THRESHOLD_BAND); 0 = any request
+  - platform: template
+    id: relay_threshold
+    name: "Relay threshold"
+    icon: mdi:arrow-collapse-up
+    unit_of_measurement: "%"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 100
+    step: 1
+    mode: box
+    on_value:
+      - script.execute: config_changed
+
   # OpenTherm: range of the flow temperature (PID output 0 % -> minimum, 100 % -> maximum)
   - platform: template
     id: flow_temp_min
@@ -1605,7 +1672,7 @@ select:
       - script.execute: state_changed
 
   # control profile: each one keeps algorithm, hysteresis, PID values, minimum
-  # times, auto-tune options and output (stored in the profile_data_* texts);
+  # times, auto-tune options and outputs (stored in the profile_data_* texts);
   # the entities always show the active profile
   - platform: template
     id: control_profile
@@ -1621,27 +1688,6 @@ select:
     on_value:
       - lambda: |-
           if (tstat::profiles().ready()) id(profile_apply).execute((int) i);
-      - script.execute: state_changed
-
-  # where the controller output goes: the relay, the "relay" MQTT topic, or both
-  - platform: template
-    id: output_route
-    name: "Output"
-    icon: mdi:call-split
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    options:                       # order matters
-      - "Relay"
-      - "MQTT"
-      - "Relay + MQTT"
-      - "OpenTherm"
-    initial_option: "Relay + MQTT"
-    on_value:
-      - lambda: |-
-          // OpenTherm modulates the boiler: it always works with the PID
-          if ((int) i == tstat::OUT_OPENTHERM && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
-            id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
       - script.execute: state_changed
 
   # OpenTherm boiler compatibility: how the heating is switched off, as the
@@ -1989,7 +2035,7 @@ text:
       - script.execute: config_changed
 
   # stored control profiles, one line each:
-  # "1,algo,output,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles".
+  # "2,algo,outputs,threshold,hyst,kp,ki,kd,cycle,min_on,min_off,rule,band,rise,fall,cycles".
   # Not internal, so that the settings backup of the web UI can read and write
   # them; disabled by default in Home Assistant. A text written from outside
   # (restore) is taken into the profile bank unless it is the active profile,
@@ -2307,7 +2353,6 @@ script:
           m.ecowitt_topic = id(ecowitt_topic).state;
           m.security = (tstat::MqttSecurity) id(mqtt_security).active_index().value_or(0);
           m.verify_host = id(mqtt_verify_hostname).state;
-          m.retain = id(mqtt_retain).state;
           m.zones = id(zone_control).state;
           // built-in MQTT server running here and no broker address: connect
           // to it (127.0.0.1) with its port and, if none is set, its credentials
@@ -2380,7 +2425,9 @@ script:
           auto &pb = tstat::profiles();
           tstat::ControlProfile cur;
           cur.algorithm = (int) id(control_algorithm).active_index().value_or(0);
-          cur.output = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
+          cur.relay = id(output_relay).state;
+          cur.opentherm = id(output_opentherm).state;
+          cur.relay_threshold = (int) std::lround(id(relay_threshold).state);
           cur.hysteresis = id(hysteresis).state;
           cur.kp = id(pid_kp).state;
           cur.ki = id(pid_ki).state;
@@ -2400,8 +2447,10 @@ script:
           } else if (target >= 0 && target != pb.loaded) {
             const tstat::ControlProfile n = pb.select(target, cur);
             ESP_LOGI("tstat", "Control profile -> %s (%s)", tstat::profile_key(pb.loaded), tstat::format_profile(n).c_str());
+            if (n.relay) id(output_relay).turn_on(); else id(output_relay).turn_off();
+            if (n.opentherm) id(output_opentherm).turn_on(); else id(output_opentherm).turn_off();
+            id(relay_threshold).make_call().set_value(n.relay_threshold).perform();
             id(control_algorithm).make_call().set_index(n.algorithm).perform();
-            id(output_route).make_call().set_index(n.output).perform();
             id(hysteresis).make_call().set_value(n.hysteresis).perform();
             id(pid_kp).make_call().set_value(n.kp).perform();
             id(pid_ki).make_call().set_value(n.ki).perform();
@@ -2423,7 +2472,8 @@ script:
             if (store[k]->state != t) store[k]->make_call().set_value(t).perform();
           }
 
-  # <base>/state (JSON) + one topic per value, all retained.
+  # <base>/state (JSON) + one topic per value, at every change and again every
+  # "MQTT publish interval" (nothing is retained by the broker).
   # Every payload is a JSON object; single-value topics use the same key and
   # value type as the corresponding field of <base>/state.
   - id: publish_state
@@ -2438,10 +2488,9 @@ script:
           const bool pid = id(control_algorithm).active_index().value_or(0) == 1;
           const int src_pref = ((int) id(temperature_source).active_index().value_or(0) + ${source_index_offset}) % 3;
           const float pid_out = ctl.pid_output() * 100.0f;
-          const int route = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
+          const bool use_relay = id(output_relay).state, use_ot = id(output_opentherm).state;
           const int prof = (int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM);
-          const bool mq_on = ctl.relay() && tstat::route_mqtt(route);
-          const tstat::OtLink ot_link = tstat::ot_link(tstat::route_opentherm(route), millis(), id(ot_last_rx), id(ot_fault).state);
+          const tstat::OtLink ot_link = tstat::ot_link(use_ot, millis(), id(ot_last_rx), id(ot_fault).state);
           const std::string json = tstat::JsonOut()
               .num("temperature", src.temperature, 2)
               .num("humidity", src.humidity, 1)
@@ -2455,14 +2504,16 @@ script:
               .boolean("enabled", id(thermostat_enabled).state)
               .str("mode", cool ? "cool" : "heat")
               .str("algorithm", pid ? "pid" : "hysteresis")
-              .str("relay", mq_on ? "ON" : "OFF")
+              .str("relay", ctl.relay() ? "ON" : "OFF")
               .str("relay_output", id(relay_state).state ? "ON" : "OFF")
-              .str("demand", ctl.relay() ? "ON" : "OFF")
+              .str("demand", ctl.active() ? "ON" : "OFF")
               .boolean("zone_control", id(zone_control).state)
               .integer("zones", tstat::zone_call().total)
               .integer("zones_calling", tstat::zone_call().calling)
               .str("profile", tstat::profile_key(prof))
-              .str("output", tstat::output_key(route))
+              .str("output", tstat::output_key(use_relay, use_ot))
+              .boolean("relay_enabled", use_relay)
+              .boolean("opentherm_enabled", use_ot)
               .str("status", tstat::status_key(ctl.status()))
               .str("source", tstat::source_key(src.src))
               .str("source_selected", tstat::source_pref_key(src_pref))
@@ -2494,8 +2545,9 @@ script:
               .boolean("pressure_sea_level", src.pressure_sea_level)
               .str("pressure_source", tstat::pressure_source_key(src.pressure_src)).done());
           m.publish_changed("setpoint", JsonOut().num("setpoint", id(setpoint).state, 1).done());
-          m.publish_changed("relay", JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);
-          m.publish_changed("profile", JsonOut().str("profile", tstat::profile_key(prof)).str("output", tstat::output_key(route)).done());
+          m.publish_changed("relay", JsonOut().str("relay", ctl.relay() ? "ON" : "OFF").done(), true, 1);
+          m.publish_changed("profile", JsonOut().str("profile", tstat::profile_key(prof)).str("output", tstat::output_key(use_relay, use_ot))
+              .boolean("relay_enabled", use_relay).boolean("opentherm_enabled", use_ot).done());
           m.publish_changed("enabled", JsonOut().boolean("enabled", id(thermostat_enabled).state).done());
           m.publish_changed("mode", JsonOut().str("mode", cool ? "cool" : "heat").done());
           m.publish_changed("algorithm", JsonOut().str("algorithm", pid ? "pid" : "hysteresis").done());
@@ -2519,7 +2571,7 @@ script:
               .num("boiler_max_setpoint", id(ot_max_ch_setpoint).state, 0)
               .str("opentherm_notice", id(ot_notice).state).done());
 
-  # <base>/config (JSON, retained) - every parameter except the password
+  # <base>/config (JSON) - every parameter except the passwords
   - id: publish_config
     mode: single
     then:
@@ -2537,7 +2589,10 @@ script:
               .num("setpoint", id(setpoint).state, 1)
               .num("setpoint_max", id(setpoint_limit).state, 0)
               .str("profile", tstat::profile_key((int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM)))
-              .str("output", tstat::output_key((int) id(output_route).active_index().value_or(tstat::OUT_BOTH)))
+              .str("output", tstat::output_key(id(output_relay).state, id(output_opentherm).state))
+              .boolean("relay_enabled", id(output_relay).state)
+              .boolean("opentherm_enabled", id(output_opentherm).state)
+              .num("relay_threshold", id(relay_threshold).state, 0)
               .num("flow_min", id(flow_temp_min).state, 0)
               .num("flow_max", id(flow_temp_max).state, 0)
               .boolean("ot_immergas_fix", id(ot_immergas).state)
@@ -2598,7 +2653,6 @@ script:
               .str("topic_prefix_active", m.prefix())
               .str("mqtt_security", secs[si])
               .boolean("mqtt_verify_hostname", id(mqtt_verify_hostname).state)
-              .boolean("mqtt_retain", id(mqtt_retain).state)
               .boolean("mqtt_server", id(mqtt_server_enabled).state)
               .num("mqtt_server_port", id(mqtt_server_port).state, 0)
               .str("mqtt_server_username", id(mqtt_server_username).state)
@@ -2656,11 +2710,11 @@ interval:
             in.fault = ctl.fault();
             in.autotune = ctl.tune.running();
             in.enabled = id(thermostat_enabled).state;
-            in.relay = ctl.relay();
+            in.relay = ctl.active();
             in.fallback = tstat::last_source().src == tstat::ACTIVE_SHT3X_FALLBACK;
             in.mqtt_problem = tstat::mqtt().problem();
             in.alarm = id(overheat_active) ||
-                       (tstat::route_opentherm((int) id(output_route).active_index().value_or(0)) && id(ot_fault).has_state() &&
+                       (id(output_opentherm).state && id(ot_fault).has_state() &&
                         id(ot_fault).state);
             on = tstat::led_mono(now, in);
           }
@@ -2751,19 +2805,19 @@ interval:
           s.min_off_ms = (uint32_t) (id(minimum_off_time).state * 1000.0f);
           s.inhibit = id(overheat_active);  // chip temperature protection
           s.profile = (int) id(control_profile).active_index().value_or(tstat::PROFILE_CUSTOM);
-          const int route = (int) id(output_route).active_index().value_or(tstat::OUT_BOTH);
-          s.analog = tstat::route_opentherm(route);  // OpenTherm: PID output = flow temperature
+          s.opentherm = id(output_opentherm).state;  // PID output = flow temperature
+          s.relay_threshold = (int) std::lround(id(relay_threshold).state);
           // the selector follows: OpenTherm always regulates with the PID (also after
           // "algorithm": "hysteresis" from MQTT or Home Assistant)
-          if (s.analog && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
+          if (s.opentherm && id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
             id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
-          // ---- zone control: the requests of the rooms drive the output of this thermostat
+          // ---- zone control: the requests of the rooms drive the outputs of this thermostat
           s.zones = id(zone_control).state;
           s.own_room = id(zone_own_room).state;
           tstat::ZoneCall zc;
           if (s.zones) {
             tstat::zones().update(now, (uint32_t) (id(zone_valve_time).state * 1000.0f));
-            zc = tstat::zones().evaluate(s.dir == tstat::DIR_COOL, ctl.relay());
+            zc = tstat::zones().evaluate(s.dir == tstat::DIR_COOL, ctl.active());
             s.zone_demand = zc.want;
             s.zone_pending = zc.pending;
             s.zone_output = zc.output;
@@ -2775,11 +2829,10 @@ interval:
           const tstat::Status prev_status = ctl.status();
           ctl.tick(now, r.temperature, s);
 
-          // ---- outputs (fail-safe: the controller forces OFF on any fault).  The
-          // control profile decides where the controller output goes: the relay,
-          // the "relay" MQTT topic, or both.
-          const bool phys = ctl.relay() && tstat::route_relay(route) && !id(ota_in_progress) && !id(factory_reset_pending) && !id(overheat_active);
-          const bool mq_on = ctl.relay() && tstat::route_mqtt(route);
+          // ---- outputs (fail-safe: the controller forces OFF on any fault).  The request
+          // always goes to the MQTT "relay" topic; the active control profile decides
+          // whether the relay and OpenTherm are used.
+          const bool phys = ctl.relay() && id(output_relay).state && !id(ota_in_progress) && !id(factory_reset_pending) && !id(overheat_active);
           if (id(overheat_active) && id(relay_logic_inverted).state)
             id(relay_out).turn_on();  // overheat: coil always released (the output is inverted)
           else if (phys)
@@ -2787,8 +2840,8 @@ interval:
           else
             id(relay_out).turn_off();
           // OpenTherm: flow setpoint for the boiler, 0 = central heating off
-          // (fault, no demand, other output, firmware update)
-          const float tset = (s.analog && !id(ota_in_progress) && !id(factory_reset_pending))
+          // (fault, no demand, Cooling mode, output not used, firmware update)
+          const float tset = (s.opentherm && !id(ota_in_progress) && !id(factory_reset_pending))
                                  ? ctl.flow_setpoint(id(flow_temp_min).state, id(flow_temp_max).state) : 0.0f;
           if (!id(ot_flow_setpoint).has_state() || std::fabs(id(ot_flow_setpoint).state - tset) > 0.05f)
             id(ot_flow_setpoint).publish_state(tset);
@@ -2796,7 +2849,7 @@ interval:
             if (tset > 0) id(ot_ch_enable).turn_on(); else id(ot_ch_enable).turn_off();
           }
           {
-            const tstat::OtLink link = tstat::ot_link(s.analog, now, id(ot_last_rx), id(ot_fault).state);
+            const tstat::OtLink link = tstat::ot_link(s.opentherm, now, id(ot_last_rx), id(ot_fault).state);
             const std::string t = tstat::ot_link_text(link, id(ot_flame).state);
             if (!id(ot_status).has_state() || id(ot_status).state != t) id(ot_status).publish_state(t);
             // boiler silent for 30 s: its last readings are no longer true, so they
@@ -2813,7 +2866,7 @@ interval:
           // ---- OpenTherm guard (tstat::OtGuard): readings the boiler does not answer,
           // notice, link counters; "driven" enables the compatibility options that
           // keep the heating enabled
-          id(ot_driven) = s.analog && !id(ota_in_progress) && !id(factory_reset_pending) && !s.inhibit;
+          id(ot_driven) = s.opentherm && !id(ota_in_progress) && !id(factory_reset_pending) && !s.inhibit;
           {
             auto &g = tstat::ot_guard();
             const uint8_t left_ids[] = {25, 28, 17, 57};
@@ -2826,7 +2879,7 @@ interval:
             static uint32_t last_diag = 0;
             if (last_diag == 0 || tstat::elapsed_ms(now, last_diag) >= 60000) {
               last_diag = now | 1;
-              const std::string n = s.analog ? tstat::ot_notice(g, now, id(flow_temp_max).state) : std::string();
+              const std::string n = s.opentherm ? tstat::ot_notice(g, now, id(flow_temp_max).state) : std::string();
               if (!id(ot_notice).has_state() || id(ot_notice).state != n) id(ot_notice).publish_state(n);
               auto changed = [](sensor::Sensor *sn, float v) {
                 if (!sn->has_state() || std::isnan(sn->state) != std::isnan(v) || (!std::isnan(v) && std::fabs(sn->state - v) > 0.05f))
@@ -2842,7 +2895,7 @@ interval:
             // boiler is driven again.  With nothing connected a restart would not help:
             // a warning in the log, once.
             static bool restarting = false, stall_logged = false;
-            if (s.analog && !restarting && now > 300000 && g.stalled(now, 120000)) {
+            if (s.opentherm && !restarting && now > 300000 && g.stalled(now, 120000)) {
               if (g.status_heard()) {
                 restarting = true;
                 ESP_LOGE("tstat", "OpenTherm: no request sent to the boiler for 2 minutes (component %s, %u sent, %u answered), restarting",
@@ -2857,27 +2910,26 @@ interval:
           }
           if (!id(relay_state).has_state() || id(relay_state).state != phys)
             id(relay_state).publish_state(phys);
-          if (!id(output_active).has_state() || id(output_active).state != ctl.relay())
-            id(output_active).publish_state(ctl.relay());
-          static int8_t last_phys = -1, last_mq = -1;
-          const bool out_changed = last_phys >= 0 && ((int8_t) phys != last_phys || (int8_t) mq_on != last_mq);
+          if (!id(output_active).has_state() || id(output_active).state != ctl.active())
+            id(output_active).publish_state(ctl.active());
+          static int8_t last_phys = -1;
+          const bool phys_changed = last_phys >= 0 && (int8_t) phys != last_phys;
           last_phys = phys;
-          last_mq = mq_on;
-          if (ctl.relay_changed() || out_changed) {
-            ESP_LOGI("tstat", "Output %s: %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.relay() ? "ON" : "OFF",
-                     tstat::output_where(route, phys, mq_on, tset).c_str(), r.temperature, s.setpoint,
+          if (ctl.output_changed() || phys_changed) {
+            ESP_LOGI("tstat", "Output %s: %s (T=%.2f, SP=%.1f, %s, profile %s)", ctl.active() ? "ON" : "OFF",
+                     tstat::output_where(id(output_relay).state, phys, ctl.relay(), s.opentherm, tset).c_str(), r.temperature, s.setpoint,
                      tstat::control_text(s.algo, ctl.pid_output()).c_str(), tstat::profile_key(s.profile));
             if (s.zones)
               ESP_LOGI("tstat", "Zones asking for heat: %d of %d (%s)", zc.calling, zc.total,
                        zc.calling > 0 ? tstat::zones().calling_names(s.dir == tstat::DIR_COOL).c_str() : "none");
             auto &m = tstat::mqtt();
-            m.publish_changed("relay", tstat::JsonOut().str("relay", mq_on ? "ON" : "OFF").done(), true, 1);
+            m.publish_changed("relay", tstat::JsonOut().str("relay", ctl.relay() ? "ON" : "OFF").done(), true, 1);
             m.publish("event", tstat::JsonOut()
                 .str("event", "relay")
-                .str("state", mq_on ? "ON" : "OFF")
+                .str("state", ctl.relay() ? "ON" : "OFF")
                 .str("relay_output", phys ? "ON" : "OFF")
-                .str("demand", ctl.relay() ? "ON" : "OFF")
-                .str("output", tstat::output_key(route))
+                .str("demand", ctl.active() ? "ON" : "OFF")
+                .str("output", tstat::output_key(id(output_relay).state, s.opentherm))
                 .num("flow_setpoint", tset, 1)
                 .str("profile", tstat::profile_key(s.profile))
                 .num("temperature", r.temperature, 2)
@@ -2990,11 +3042,13 @@ interval:
               m.publish_topic(topic, "", false);
           }
 
-          // ---- custom MQTT topics: on change + periodic
+          // ---- custom MQTT topics: on change + everything again at every publish interval
           if (ctl.status() != prev_status || r.src != prev_src) id(state_changed).execute();
           static uint32_t last_pub = 0;
           if (m.connected() && now - last_pub >= (uint32_t) (id(mqtt_publish_interval).state * 1000.0f)) {
             last_pub = now;
+            m.repeat_state();
+            m.publish("status", tstat::MQTT_STATUS_ONLINE, true, 1);
             id(publish_state).execute();
           }
 
@@ -3043,7 +3097,7 @@ interval:
             // (gateways without MQTT, e.g. GW1000 / GW1100), on the Ecowitt topic
             const std::string et = tstat::trim(id(ecowitt_topic).state);
             if (tstat::broker().running() && !et.empty())
-              tstat::broker().publish(tstat::broker_topic_from_filter(et), payload, false);
+              tstat::broker().publish(tstat::broker_topic_from_filter(et), payload);
           });
           {
             auto &srv = tstat::broker();
@@ -3058,9 +3112,9 @@ interval:
 
           if (m.take_connected_event()) {
             ESP_LOGI("tstat", "MQTT connected, publishing state on '%s/...'", m.prefix().c_str());
-            m.flush_clear_retained();  // pending after "MQTT retain" was switched off
             id(publish_all).execute();
           }
+          if (m.take_cleaned_event()) id(publish_all).execute();
 
           // helpers for incoming commands -------------------------------------
           // note: an id reference without a following dot is a pointer in ESPHome lambdas
@@ -3109,7 +3163,17 @@ interval:
             else if (key == "enabled" || key == "thermostat" || key == "power") ok = set_switch(id(thermostat_enabled), val);
             else if (key == "mode") ok = set_select(id(operating_mode), val, {{"heat", 0}, {"heating", 0}, {"cool", 1}, {"cooling", 1}});
             else if (key == "profile" || key == "control_profile") ok = set_select(id(control_profile), val, {{"heat_pump", 0}, {"heatpump", 0}, {"heat-pump", 0}, {"heat pump", 0}, {"boiler", 1}, {"custom", 2}});
-            else if (key == "output") ok = set_select(id(output_route), val, {{"relay", 0}, {"mqtt", 1}, {"both", 2}, {"relay+mqtt", 2}, {"relay + mqtt", 2}, {"relay_mqtt", 2}, {"opentherm", 3}, {"ot", 3}});
+            else if (key == "output") {  // relay, mqtt, both, opentherm: one word for the two switches
+              bool r = false, o = false;
+              ok = tstat::parse_output(val, r, o);
+              if (ok) {
+                if (r) id(output_relay).turn_on(); else id(output_relay).turn_off();
+                if (o) id(output_opentherm).turn_on(); else id(output_opentherm).turn_off();
+              }
+            }
+            else if (key == "relay_enabled") ok = set_switch(id(output_relay), val);
+            else if (key == "opentherm_enabled") ok = set_switch(id(output_opentherm), val);
+            else if (key == "relay_threshold") ok = set_number(id(relay_threshold), val);
             else if (key == "setpoint_max" || key == "setpoint_maximum") ok = set_number(id(setpoint_limit), val);
             else if (key == "flow_min") ok = set_number(id(flow_temp_min), val);
             else if (key == "flow_max") ok = set_number(id(flow_temp_max), val);
@@ -3178,7 +3242,6 @@ interval:
             else if (key == "topic_name") ok = set_text(id(mqtt_topic_name), val);
             else if (key == "mqtt_security") ok = set_select(id(mqtt_security), val, {{"none", 0}, {"tcp", 0}, {"tls_bundle", 1}, {"tls", 1}, {"bundle", 1}, {"tls_ca", 2}, {"ca", 2}, {"tls_insecure", 3}, {"insecure", 3}});
             else if (key == "mqtt_verify_hostname") ok = set_switch(id(mqtt_verify_hostname), val);
-            else if (key == "mqtt_retain" || key == "retain") ok = set_switch(id(mqtt_retain), val);
             else if (key == "mqtt_server") ok = set_switch(id(mqtt_server_enabled), val);
             else if (key == "mqtt_server_port") ok = set_number(id(mqtt_server_port), val);
             else if (key == "mqtt_server_username") ok = set_text(id(mqtt_server_username), val);

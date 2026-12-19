@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Functional test of the built-in MQTT broker (tstat_broker.h) through the
 host harness broker_host.cpp, with a minimal MQTT client written on raw
-sockets (no external library): 3.1.1, 3.1 and 5.0 clients, retained, will,
+sockets (no external library): 3.1.1, 3.1 and 5.0 clients, retain flag ignored, will,
 QoS 1/2 acknowledgements, wildcards, authentication, limits, takeover,
-persistent sessions, fragmentation, slow consumers, firmware injection."""
+persistent sessions, fragmentation, slow consumers, clients that try to fill the
+memory, firmware injection."""
 import socket
 import struct
 import subprocess
@@ -44,11 +45,13 @@ def packet(h, body):
 
 class Client:
     def __init__(self, cid="c", clean=True, ka=30, user=None, pw=None, will=None, level=4, port=None,
-                 rcvbuf=None, connect=True):
+                 rcvbuf=None, connect=True, src=None):
         self.level = level
         self.s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if rcvbuf:
             self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        if src:
+            self.s.bind((src, 0))
         self.s.connect(("127.0.0.1", port or PORT))
         self.s.settimeout(2.0)
         self.buf = b""
@@ -179,7 +182,7 @@ class Client:
 
 
 class Harness:
-    def __init__(self, max_clients=16):
+    def __init__(self, max_clients=32):
         self.p = subprocess.Popen([BIN, str(max_clients)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=open("/tmp/broker_host.log", "a"), text=True)
 
@@ -248,27 +251,19 @@ check(a.nothing(), "no delivery after unsubscribe")
 c.msg()
 st = h.status()
 # status texts: English or Italian version (tools/make_ita.py)
-check(st[2] == "3" and ("a (local)" in st[5] or "a (locale)" in st[5]) and
-      ("Running on port %d" % PORT in st[4] or "In funzione sulla porta %d" % PORT in st[4]), "status and client list: %s" % st)
+check(st[2] == "3" and ("a (local)" in st[4] or "a (locale)" in st[4]) and
+      ("Running on port %d" % PORT in st[3] or "In funzione sulla porta %d" % PORT in st[3]), "status and client list: %s" % st)
 
-section("retained messages")
+section("retain flag ignored")
 b.pub("r/a", "21.5", retain=True)
-b.pub("r/b", "22.0", retain=True)
-c.msg(); c.msg()
+check(c.msg() == ("r/a", "21.5", 0), "delivered to who is connected, as an ordinary message")
 time.sleep(0.2)
 d = Client("d")
 d.sub("r/+")
-got = sorted([d.msg(), d.msg()])
-check(got == [("r/a", "21.5", 1), ("r/b", "22.0", 1)], "retained delivered on subscribe with retain flag: %s" % got)
-b.pub("r/a", "23", retain=True)
-check(d.msg() == ("r/a", "23", 0), "live message has retain flag 0")
+check(d.nothing(), "nothing stored for who connects later")
 b.pub("r/a", "", retain=True)
-d.msg()
-time.sleep(0.2)
+check(d.msg() == ("r/a", "", 0), "an empty one is an ordinary message too")
 e = Client("e")
-e.sub("r/#")
-check(e.msg() == ("r/b", "22.0", 1) and e.nothing(), "empty retained payload deletes")
-check(h.status()[3] == "1", "retained count")
 for x in (c, d, e):
     x.disconnect()
 
@@ -297,7 +292,7 @@ check(a.nothing(), "no will after DISCONNECT")
 time.sleep(0.2)
 f = Client("f")
 f.sub("will/+")
-check(f.msg() == ("will/w", "offline", 1), "retained will kept")
+check(f.nothing(), "last will with the retain flag: delivered, not stored")
 f.disconnect()
 k = Client("k", ka=1, will=("will/k", "timeout", False))
 t0 = time.time()
@@ -324,7 +319,7 @@ x.s.sendall(bytes([0x30, 0xFF, 0xFF, 0xFF, 0x7F]))
 check(x.closed(), "oversized packet closes")
 x = Client("", clean=True)
 check(x.rc == 0, "empty client ID with clean session accepted")
-check(any(n.startswith("auto-") for n in h.status()[5].split(", ")), "automatic client ID listed")
+check(any(n.startswith("auto-") for n in h.status()[4].split(", ")), "automatic client ID listed")
 x.disconnect()
 x = Client("", clean=False)
 check(x.rc == 2, "empty client ID with persistent session refused (rc 2)")
@@ -344,13 +339,13 @@ b.s.sendall(two)
 check(a.msg()[1] == "1" and a.msg()[1] == "2", "two packets in one segment")
 
 section("firmware injection (Ecowitt HTTP relay)")
-check(h.cmd("inject ecowitt/http 0 tempinf=72.5&humidityin=40") == "OK", "inject accepted")
+check(h.cmd("inject ecowitt/http tempinf=72.5&humidityin=40") == "OK", "inject accepted")
 time.sleep(0.5)  # injected messages are routed asynchronously, at the next poll
 a.sub("ecowitt/#")
-check(h.cmd("inject ecowitt/http 0 tempinf=73.0&humidityin=41") == "OK", "inject accepted")
+check(h.cmd("inject ecowitt/http tempinf=73.0&humidityin=41") == "OK", "inject accepted")
 m = a.msg()
 check(m == ("ecowitt/http", "tempinf=73.0&humidityin=41", 0), "injected message delivered: %s" % (m,))
-check(h.cmd("inject bad/# 0 x") == "FAIL", "inject with wildcard refused")
+check(h.cmd("inject bad/# x") == "FAIL", "inject with wildcard refused")
 
 section("takeover and persistent sessions")
 p1 = Client("dup")
@@ -392,10 +387,12 @@ v5n.pub("nl/x", "mine")
 check(v5n.nothing(), "MQTT 5 no-local option")
 v5e = Client("", level=5)
 check(v5e.rc == 0 and b"\x12" in v5e.props and b"auto-" in v5e.props, "MQTT 5 assigned client identifier")
-b.pub("r/c", "5", retain=True)
-time.sleep(0.2)
+v5r = Client("v5r", level=5, will=("will/v5r", "off", True))
+check(v5r.rc == 0, "MQTT 5 client with a retained last will accepted")
 v5.sub("r/c")
-check(v5.msg() == ("r/c", "5", 1), "retained to a v5 client")
+v5r.pub("r/c", "5", retain=True)
+check(v5.msg() == ("r/c", "5", 0), "MQTT 5: retain flag ignored")
+v5r.disconnect()
 v5w = Client("v5w", level=5, will=("will/v5", "bye", False))
 v5w.disconnect(reason=0x04)
 check(a.msg() == ("will/v5", "bye", 0), "MQTT 5 DISCONNECT 0x04 publishes the will")
@@ -435,6 +432,57 @@ b.pub("t2/alive", "ok")
 check(a.msg()[1] == "ok", "broker still working")
 fast.disconnect()
 
+section("clients that try to fill the memory")
+q1 = packet(0x32, s16(b"ack/x") + struct.pack(">H", 9) + b"1")
+good = Client("good")
+good.s.sendall(q1 * 3000)
+n = 0
+while n < 3000 and good.read(timeout=5)[0] == 4:
+    n += 1
+check(n == 3000, "3000 QoS 1 messages in a row: all acknowledged (%d)" % n)
+good.s.sendall(q1 * 40 + packet(0xC0, b""))
+types = [good.read()[0] for _ in range(41)]
+check(types == [4] * 40 + [13], "answers in the order of the requests")
+good.disconnect()
+bad = Client("bad", rcvbuf=2048, src="127.0.0.2")  # never reads the acknowledgements
+bad.s.settimeout(1)
+sent, t0 = 0, time.time()
+try:
+    while time.time() - t0 < 15:
+        try:
+            bad.s.sendall(q1 * 500)
+            sent += 500
+        except socket.timeout:
+            pass
+except OSError:
+    pass
+check(time.time() - t0 < 14, "acknowledgements not read: no longer read, then disconnected (%d messages)" % sent)
+b.pub("t2/alive", "ok")
+check(a.msg()[1] == "ok", "the others go on")
+
+long = Client("long", src="127.0.0.2")
+check(long.sub(*["%02d/%s" % (i, "y" * 900) for i in range(8)]) == [0] * 6 + [0x80] * 2, "subscriptions: 6 KB at most")
+check(long.sub("short/#") == [0], "... a short one still fits")
+long.disconnect()
+check(Client("i" * 257, src="127.0.0.2").rc == 2, "client ID too long refused")
+
+parts = [Client("part%d" % i, src="127.0.0.2") for i in range(4)]
+for x in parts:
+    x.s.sendall(packet(0x30, s16(b"part/x") + b"z" * 10000)[:-1])
+    time.sleep(0.3)
+check(parts[0].closed(timeout=1) and parts[1].closed(timeout=1), "incomplete packets: the oldest ones are dropped")
+a.sub("part/#")
+parts[3].s.sendall(b"z")
+check(len(a.msg()[1]) == 10000, "... and the last one is completed")
+check(not parts[2].closed(timeout=0.3), "two at a time are allowed")
+for x in parts[2:]:
+    x.s.close()
+raw = socket.create_connection(("127.0.0.1", PORT))
+raw.sendall(packet(0x10, b"x" * 5000)[:100])
+raw.settimeout(2)
+check(raw.recv(10) == b"", "before the login: packets of 4 KB at most")
+raw.close()
+
 section("authentication")
 h.config(user="srv", pw="secret")
 check(a.closed(), "settings change closes the connections")
@@ -457,6 +505,59 @@ check(x.rc == 3, "4th client refused (rc 3)")
 y = Client("m1")
 check(y.rc == 0 and cs[1].closed(), "takeover allowed at the limit")
 check(h.status()[2] == "3", "client count")
+h.quit()
+h = Harness(max_clients=99)
+h.config()
+cs = [Client("r%d" % i) for i in range(32)]
+check(all(x.rc == 0 for x in cs), "32 clients accepted")
+check(Client("r32").rc == 3, "33rd client refused: 32 is the highest limit")
+for x in cs[4:]:
+    x.disconnect()
+time.sleep(0.3)
+
+section("free memory")  # the clients come from 127.0.0.2: 127.0.0.1 is the thermostat itself
+cs[0].sub("m/#")
+h.cmd("memory 39000")
+x = Client("new", src="127.0.0.2")
+check(x.rc == 3, "little memory: new client refused")
+check(h.status()[3].endswith(("no memory for more", "memoria insufficiente per altri")), "shown in the status: %s" % h.status()[3])
+check(Client("local").rc == 0, "the thermostat itself is always accepted")
+cs[1].pub("m/a", "1")
+check(cs[0].msg() == ("m/a", "1", 0), "the connected clients go on")
+h.cmd("memory 32000")
+x = Client("m0b", src="127.0.0.1")
+x.disconnect()
+h.cmd("memory 41000")
+x = Client("deaf", src="127.0.0.2")
+h.cmd("memory 32000")
+x.s.sendall(packet(0x82, b"\0\1" + s16(b"m/#") + b"\0"))
+check(x.closed(timeout=1), "no memory for its subscriptions: disconnected, not left without messages")
+h.cmd("memory 20000")
+time.sleep(0.3)
+t0 = time.time()
+cs[1].pub("m/b", "2")
+got, waited = cs[0].msg(timeout=4), time.time() - t0
+check(got == ("m/b", "2", 0) and 0.5 < waited < 3, "very little memory: messages wait, but not for ever (%.1f s)" % waited)
+h.cmd("memory 100000")
+time.sleep(0.2)
+cs[1].drain()
+blocked = Client("blocked", rcvbuf=2048, src="127.0.0.2")
+blocked.sub("m/#")
+for i in range(12):
+    cs[1].pub("m/big", "z" * 1500)
+    cs[0].msg()
+h.cmd("memory 20000")
+cs[1].pub("m/d", "4")
+check(cs[0].msg(timeout=4)[1] == "4", "very little memory and a client that does not read")
+time.sleep(2.5)
+check("blocked" not in h.status()[4] and "r0" in h.status()[4], "... which is disconnected: %s" % h.status()[4])
+h.cmd("memory 100000")
+time.sleep(0.2)
+t0 = time.time()
+cs[1].pub("m/c", "3")
+check(cs[0].msg() == ("m/c", "3", 0) and time.time() - t0 < 0.5, "memory back: at once")
+x = Client("new", src="127.0.0.2")
+check(x.rc == 0 and "no memory" not in h.status()[3] and "insufficiente" not in h.status()[3], "memory back: accepted")
 
 section("port change and disable")
 h.config(port=PORT + 1)
@@ -468,7 +569,7 @@ try:
 except OSError:
     check(True, "")
 h.config(en=0, port=PORT + 1)
-check(h.status()[0] == "0" and h.status()[4] in ("Disabled", "Disattivato"), "disabled")
+check(h.status()[0] == "0" and h.status()[3] in ("Disabled", "Disattivato"), "disabled")
 h.quit()
 
 print("ALL CHECKS PASSED (%d)" % checks if fails == 0 else "%d of %d CHECKS FAILED" % (fails, checks))

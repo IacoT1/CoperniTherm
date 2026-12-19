@@ -24,6 +24,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <set>
 #include <mutex>
@@ -361,14 +362,13 @@ struct MqttSettings {
   std::string username, password, client_id, prefix, topic_name, sensor_topic, ecowitt_topic;
   MqttSecurity security = SEC_NONE;
   bool verify_host = true;
-  bool retain = true;  // retain flag of the state topics and of the last will
   bool zones = false;  // zone control: receive the messages of the zones
 
   bool operator==(const MqttSettings &o) const {
     return enabled == o.enabled && host == o.host && port == o.port && username == o.username &&
            password == o.password && client_id == o.client_id && prefix == o.prefix && topic_name == o.topic_name &&
            sensor_topic == o.sensor_topic && ecowitt_topic == o.ecowitt_topic && security == o.security &&
-           verify_host == o.verify_host && retain == o.retain && zones == o.zones;
+           verify_host == o.verify_host && zones == o.zones;
   }
   bool operator!=(const MqttSettings &o) const { return !(*this == o); }
 
@@ -416,6 +416,14 @@ struct MqttSettings {
   bool configured() const { return enabled && !host.empty(); }
 };
 
+// Topics of this thermostat that every version before v1.15.0 published as retained.
+// Nothing is retained any more: at each connection the thermostat subscribes to these
+// exact topics for a few seconds and deletes what the broker still keeps on them.
+// No wildcards: the topics of other devices are never read nor touched.
+static const char *const OLD_RETAINED[] = {"status", "state", "config", "schedule", "temperature", "humidity", "pressure",
+                                           "setpoint", "relay", "profile", "opentherm", "enabled", "mode", "algorithm",
+                                           "status_text", "source", "fault", "pid_output"};
+
 // --------------------------------------------------------------- bridge ----
 class MqttBridge {
  public:
@@ -456,6 +464,7 @@ class MqttBridge {
       tx_client_ = client_;
     }
     if (connected()) last_ok_ms_ = now;
+    clean_step_(now);
     if (!dirty_ || busy_.load()) return;
     if (!desired_.configured()) {
       if (client_ != nullptr || job_ != nullptr) {
@@ -476,8 +485,6 @@ class MqttBridge {
       dirty_ = false;
       return;
     }
-    // retain switched off while connected: clean the broker on the next connection
-    if (client_ != nullptr && applied_.retain && !desired_.retain) clear_pending_ = true;
     // build the new job
     Job *job = new Job();
     job->bridge = this;
@@ -520,10 +527,10 @@ class MqttBridge {
   std::string topic(const std::string &sub) const { return prefix_ + "/" + sub; }
   const std::string &sensor_topic() const { return desired_.sensor_topic; }
 
-  // retain = the topic is normally retained; the "MQTT retain" setting can turn it off
-  bool publish(const std::string &sub, const std::string &payload, bool retain = true, int qos = 0) {
-    if (retain) retained_keys_.insert(sub);
-    return publish_topic(topic(sub), payload, retain, qos);
+  // Nothing is ever retained: the state is repeated at every "Publish interval".
+  // latest = state topic: a newer value replaces one still waiting to be sent
+  bool publish(const std::string &sub, const std::string &payload, bool latest = true, int qos = 0) {
+    return publish_topic(topic(sub), payload, latest, qos);
   }
   // Messages are sent by our own transmit task (tx_run_), in order and at once.
   // Not with esp_mqtt_client_enqueue(): the esp-mqtt task sends one queued
@@ -532,38 +539,38 @@ class MqttBridge {
   // many seconds after they changed. A newer value of a state topic replaces
   // an older one still waiting, so a stale state is never published after a
   // newer one; events are always sent one by one.
-  bool publish_topic(const std::string &t, const std::string &payload, bool retain = true, int qos = 0) {
+  bool publish_topic(const std::string &t, const std::string &payload, bool latest = true, int qos = 0) {
     if (!connected()) return false;
-    const bool r = retain && job_ != nullptr && job_->s.retain;
-    return tx_push_(OutMsg{t, payload, qos, r, retain});
+    return tx_push_(OutMsg{t, payload, qos, OutMsg::SEND, latest});
   }
   // Publish only if the payload differs from the last one sent on this topic
-  // (single-value topics: one message per change). forget_sent() makes the
-  // next publication of every topic go out again (connection, refresh).
-  bool publish_changed(const std::string &sub, const std::string &payload, bool retain = true, int qos = 0) {
+  // (single-value topics: at once when they change). forget_sent() makes the next
+  // publication of every topic go out again (connection, refresh); repeat_state()
+  // the one of the live values, not of config and schedule (publish interval).
+  bool publish_changed(const std::string &sub, const std::string &payload, bool latest = true, int qos = 0) {
     if (!connected()) return false;
     auto it = last_sent_.find(sub);
     if (it != last_sent_.end() && it->second == payload) return true;
-    if (!publish(sub, payload, retain, qos)) return false;
+    if (!publish(sub, payload, latest, qos)) return false;
     last_sent_[sub] = payload;
     return true;
   }
   void forget_sent() { last_sent_.clear(); }
+  void repeat_state() {
+    for (auto it = last_sent_.begin(); it != last_sent_.end();)
+      it = it->first == "config" || it->first == "schedule" ? std::next(it) : last_sent_.erase(it);
+  }
   // nothing waiting or being sent (used by the tests)
   bool tx_idle() const {
     std::lock_guard<std::mutex> l(tx_mtx_);
     return tx_q_.empty() && !tx_busy_;
   }
-  // After "retain" is switched off on a running connection, the next connection
-  // deletes what the broker still keeps (empty retained payload on every key
-  // published as retained since boot). Call it on the connected event, before
-  // publishing anything.
-  void flush_clear_retained() {
-    if (!clear_pending_ || !connected()) return;
-    for (const auto &k : retained_keys_) tx_push_(OutMsg{topic(k), std::string(), 1, true, false});
-    ESP_LOGI(MQTT_TAG, "Retained messages cleared on '%s/...' (%u topics)", prefix_.c_str(),
-             (unsigned) retained_keys_.size());
-    clear_pending_ = false;
+  // true once when the old retained messages have been deleted: the subscribers
+  // received an empty message on those topics, so everything is published again
+  bool take_cleaned_event() {
+    const bool c = cleaned_;
+    cleaned_ = false;
+    return c && connected();
   }
 
   // f(topic, payload) is called for every received message, in the main thread
@@ -613,6 +620,12 @@ class MqttBridge {
     MqttSettings s;
     std::string prefix, client_id, status_topic;
     std::vector<std::string> subscriptions;
+    bool skip = false;  // MQTT task only: message on one of the own state topics
+    bool own_state(const std::string &t) const {  // <base>/<one of OLD_RETAINED>
+      const size_t n = prefix.size();
+      if (t.size() <= n + 1 || t[n] != '/' || t.compare(0, n, prefix) != 0) return false;
+      return std::any_of(std::begin(OLD_RETAINED), std::end(OLD_RETAINED), [&](const char *k) { return t.compare(n + 1, std::string::npos, k) == 0; });
+    }
     // fragment re-assembly (MQTT task only)
     std::string frag_topic, frag_data;
   };
@@ -681,8 +694,7 @@ class MqttBridge {
     if (req->old_client != nullptr) {
       std::lock_guard<std::mutex> pl(self->pub_mtx_);  // waits for a publication in progress
       if (self->link_up_.load() && req->old_job != nullptr) {
-        esp_mqtt_client_publish(req->old_client, req->old_job->status_topic.c_str(), MQTT_STATUS_OFFLINE, 0, 1,
-                                req->old_job->s.retain ? 1 : 0);
+        esp_mqtt_client_publish(req->old_client, req->old_job->status_topic.c_str(), MQTT_STATUS_OFFLINE, 0, 1, 0);
       }
       esp_mqtt_client_stop(req->old_client);
       esp_mqtt_client_destroy(req->old_client);
@@ -740,7 +752,7 @@ class MqttBridge {
     cfg.session.last_will.msg = MQTT_STATUS_OFFLINE;
     cfg.session.last_will.msg_len = (int) strlen(MQTT_STATUS_OFFLINE);
     cfg.session.last_will.qos = 1;
-    cfg.session.last_will.retain = s.retain ? 1 : 0;
+    cfg.session.last_will.retain = 0;
     cfg.session.keepalive = 30;
     cfg.network.reconnect_timeout_ms = 10000;
     cfg.network.timeout_ms = 8000;
@@ -773,6 +785,8 @@ class MqttBridge {
         break;
       case MQTT_EVENT_CONNECTED:
         for (const auto &t : job->subscriptions) esp_mqtt_client_subscribe(ev->client, t.c_str(), 1);
+        for (const char *k : OLD_RETAINED) esp_mqtt_client_subscribe(ev->client, (job->prefix + "/" + k).c_str(), 0);
+        self->clean_start_.store(true);
         self->link_up_.store(true);
         self->connected_.store(true);
         self->conn_event_.store(true);
@@ -820,13 +834,47 @@ class MqttBridge {
     if (ev->current_data_offset == 0) {
       job->frag_topic.assign(ev->topic ? ev->topic : "", ev->topic ? ev->topic_len : 0);
       job->frag_data.clear();
+      // own state topics: never a command; with the retain flag they come from the memory of the broker
+      job->skip = job->own_state(job->frag_topic);
+      if (job->skip && ev->retain && ev->total_data_len > 0) {
+        std::lock_guard<std::mutex> l(in_mtx_);
+        kept_.insert(job->frag_topic);
+      }
     }
+    if (job->skip) return;
     if (ev->total_data_len > 4096) return;  // ignore oversized payloads
     job->frag_data.append(ev->data ? ev->data : "", ev->data ? ev->data_len : 0);
     if ((int) job->frag_data.size() < ev->total_data_len) return;  // wait for the rest
     std::lock_guard<std::mutex> l(in_mtx_);
     if (inbox_.size() >= 48) inbox_.pop_front();
     inbox_.push_back(Message{job->frag_topic, job->frag_data});
+  }
+
+  // Old retained messages: deleted as they arrive (empty retained message on the same
+  // topic); CLEAN_MS after the connection the subscriptions are removed.
+  static constexpr uint32_t CLEAN_MS = 5000;
+  void clean_step_(uint32_t now) {
+    if (!connected()) return;
+    if (clean_start_.exchange(false)) {
+      clean_since_ = now | 1;
+      cleared_.clear();
+    }
+    if (clean_since_ == 0) return;
+    std::set<std::string> kept;
+    {
+      std::lock_guard<std::mutex> l(in_mtx_);
+      kept.swap(kept_);
+    }
+    for (const auto &t : kept) tx_push_(OutMsg{t, std::string(), 1, OutMsg::CLEAR, false});
+    cleared_.insert(kept.begin(), kept.end());  // one that arrives twice counts once
+    if ((int32_t) (now - clean_since_) < (int32_t) CLEAN_MS) return;  // clean_since_ can be 1 ms ahead of now
+    clean_since_ = 0;
+    if (job_ != nullptr)
+      for (const char *k : OLD_RETAINED) tx_push_(OutMsg{job_->prefix + "/" + k, std::string(), 0, OutMsg::UNSUBSCRIBE, false});
+    if (cleared_.empty()) return;
+    ESP_LOGI(MQTT_TAG, "Old retained messages deleted from the broker: %u topics of '%s/...'", (unsigned) cleared_.size(), prefix_.c_str());
+    cleared_.clear();
+    cleaned_ = true;
   }
 
   void set_status_(const std::string &s) {
@@ -859,15 +907,19 @@ class MqttBridge {
   mutable std::mutex in_mtx_, st_mtx_;
   std::deque<Message> inbox_;
   std::string status_ = "Disabled";
-  std::set<std::string> retained_keys_;  // main thread only
   std::map<std::string, std::string> last_sent_;  // main thread only: topic key -> last payload
-  bool clear_pending_ = false;
+  std::atomic<bool> clean_start_{false};  // set by the esp-mqtt task at every connection
+  std::set<std::string> kept_;            // in_mtx_: own topics found in the memory of the broker
+  uint32_t clean_since_ = 0;              // main thread only, like the next two; 0 = done
+  std::set<std::string> cleared_;
+  bool cleaned_ = false;
 
   // ---- transmit task
   struct OutMsg {
+    enum Kind : uint8_t { SEND, CLEAR, UNSUBSCRIBE };  // CLEAR = empty retained message
     std::string topic, payload;
     int qos;
-    bool retain;
+    Kind kind;
     bool latest;  // state topic: a newer value replaces this one while it waits
   };
   bool tx_push_(OutMsg &&msg) {
@@ -918,7 +970,10 @@ class MqttBridge {
             std::lock_guard<std::mutex> l2(tx_mtx_);
             same = tx_client_ == c;  // not replaced or stopped meanwhile
           }
-          if (same) esp_mqtt_client_publish(c, m.topic.c_str(), m.payload.data(), (int) m.payload.size(), m.qos, m.retain ? 1 : 0);
+          if (same && m.kind == OutMsg::UNSUBSCRIBE)
+            esp_mqtt_client_unsubscribe(c, m.topic.c_str());
+          else if (same)
+            esp_mqtt_client_publish(c, m.topic.c_str(), m.payload.data(), (int) m.payload.size(), m.qos, m.kind == OutMsg::CLEAR ? 1 : 0);
         }
         l.lock();
         tx_busy_ = false;

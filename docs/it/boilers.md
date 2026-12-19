@@ -19,7 +19,7 @@ Su alcune caldaie **la manopola della temperatura di riscaldamento della caldaia
 
 ## Opzioni di compatibilità
 
-*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, visibili con l'uscita OpenTherm; i nomi sono quelli di OTGateway, nella versione italiana quelli della sua traduzione italiana. Sono tutte spente di serie: le richieste sono allora quelle della specifica OpenTherm.
+*Settings → OpenTherm boiler → Boiler compatibility (OTGateway options)*, visibili con OpenTherm acceso; i nomi sono quelli di OTGateway, nella versione italiana quelli della sua traduzione italiana. Sono tutte spente di serie: le richieste sono allora quelle della specifica OpenTherm.
 
 | Opzione (come in OTGateway) | Nella versione italiana | Che cosa cambia | Chiave MQTT `set` |
 |---|---|---|---|

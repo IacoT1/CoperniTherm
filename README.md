@@ -8,8 +8,8 @@ ESPHome firmware for a smart thermostat, in four versions that share the web int
 |---|---|---|
 | **Smart Thermostat** | `smart-thermostat.yaml` | ESP32-S3FH4R2 (e.g. Waveshare ESP32-S3-Zero), 4 MB flash / 2 MB PSRAM, WS2812 LED |
 | **Thermostat-M5** | `thermostat-m5.yaml` | M5Stack AtomS3 Lite C124 (ESP32-S3FN8), 8 MB flash, no PSRAM, WS2812 LED |
-| **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), dry-contact relay, SW input, internal NTC, red LED |
-| **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), dry-contact relay, SW input, LED |
+| **Thermostat-Shelly1G3** | `thermostat-shelly1g3.yaml` | Shelly 1 Gen3 (ESP-Shelly-C38F = ESP32-C3, 8 MB flash), dry-contact relay, SW input, internal NTC, red LED; ENV III with the [OpenTherm adapter](hardware/opentherm-adapter-shelly1/) v2.0 |
+| **Thermostat-Shelly1G4** | `thermostat-shelly1g4.yaml` | Shelly 1 Gen4 (ESP-Shelly-C68F = ESP32-C6, 8 MB flash), dry-contact relay, SW input, LED; ENV III with the [OpenTherm adapter](hardware/opentherm-adapter-shelly1/) v2.0 |
 
 The ESP32-S3 and M5 versions use the M5Stack **ENV III** (U001-C) as local sensor; on the Shellys it is optional, on the Grove connector of the [OpenTherm adapter board](hardware/opentherm-adapter-shelly1/) v2.0. All versions can also take the temperature from MQTT or from an **Ecowitt** gateway.
 
@@ -28,7 +28,7 @@ Developed with AI (Claude).
 - **Web UI** built into the firmware: *Home*, *Schedule* and *Settings* pages, live log, firmware update, optional login.
 - **Temperature** from the ENV III, from MQTT (JSON) or from an Ecowitt gateway, with automatic fallback to the local sensor.
 - **Control**: hysteresis or **PID** with auto-tune, heating or cooling, three **control profiles** (heat pump, boiler, custom).
-- **Outputs**: relay (also inverted, for normally open zone valves), MQTT, or **OpenTherm** for modulating boilers.
+- **Outputs**: relay (also inverted, for normally open zone valves) and **OpenTherm** for modulating boilers, alone or together; the request is always on MQTT.
 - **Weekly schedule**, one setpoint for every hour.
 - **Zone control**: one thermostat per room, and the boiler runs only while at least one room asks for heat.
 - **Built-in MQTT server** for houses without a broker (multi-zone).
@@ -42,7 +42,7 @@ All the details: [Features](docs/en/features.md).
 1. Copy the folder into the ESPHome configuration directory and create `secrets.yaml` from `secrets.yaml.example` (never publish it).
 2. Flash once over USB, for example `esphome run smart-thermostat.yaml` (the Shellys need some care: [Hardware](docs/en/hardware.md)). Later updates go over the air.
 3. Connect to the open hotspot of the thermostat (for example `smart-thermostat-xxxxxx`) and choose your WiFi network in the page that opens.
-4. Open the web UI (`http://smart-thermostat-xxxxxx.local` or the IP address): choose the temperature source and, in the control profile, the output.
+4. Open the web UI (`http://smart-thermostat-xxxxxx.local` or the IP address): choose the temperature source and, in the control profile, the outputs.
 5. Switch the thermostat on with the *Thermostat* button of the Home page.
 
 Step by step: [Installation and setup](docs/en/install.md).

@@ -40,6 +40,8 @@ NAMES = {
     "PID output": "Uscita PID",
     "WiFi signal": "Segnale WiFi",
     "Uptime": "Tempo di attività",
+    "Free memory": "Memoria libera",
+    "Lowest free memory": "Memoria libera minima",
     "Device temperature": "Temperatura del dispositivo",
     "Flow setpoint": "Setpoint mandata",
     "Boiler flow temperature": "Temperatura mandata caldaia",
@@ -111,7 +113,9 @@ NAMES = {
     "MQTT enabled": "MQTT abilitato",
     "MQTT verify hostname": "MQTT verifica hostname",
     "Ecowitt HTTP": "Ecowitt HTTP",
-    "MQTT retain": "MQTT retain",
+    "Relay output": "Uscita rele",
+    "OpenTherm output": "Uscita OpenTherm",
+    "Relay threshold": "Soglia di accensione",
     "OpenTherm heating enable": "Abilitazione riscaldamento OpenTherm",
     # numbers
     "Setpoint": "Setpoint",
@@ -346,7 +350,8 @@ CPP = {
     "used by the web UI": "usata dalla WebUI",
     "port in use or no free socket": "porta occupata o nessun socket libero",
     # built-in MQTT server
-    "Running on port %u - %d of %d clients": "In funzione sulla porta %u - %d di %d client",
+    "Running on port %u - %d of %d clients%s": "In funzione sulla porta %u - %d di %d client%s",
+    ", no memory for more": ", memoria insufficiente per altri",
     "Stopped": "Fermo",
     "Error: could not start the server task": "Errore: impossibile avviare il task del server",
     "no free socket": "nessun socket libero",
@@ -360,7 +365,6 @@ CPP = {
     "Boiler fault": "Guasto caldaia",
     "Connected, flame on": "Collegata, fiamma accesa",
     "Connected, flame off": "Collegata, fiamma spenta",
-    "OpenTherm only heats": "OpenTherm solo in riscaldamento",
     # OpenTherm notice (tstat::ot_notice)
     "The boiler does not accept the flow setpoint 0 °C: the heating is disabled instead.":
         "La caldaia non accetta il setpoint di mandata 0 °C: al suo posto il riscaldamento viene disabilitato.",
@@ -418,7 +422,8 @@ UI = {
     "d ": "g ",
     "Setpoint not saved: ": "Setpoint non salvato: ",
     "MQTT only": "solo MQTT",
-    "relay only": "solo relè",
+    "relay on": "relè acceso",
+    "relay off": "relè spento",
     "relay + MQTT": "relè + MQTT",
     "Thermostat dial": "Quadrante del termostato",
     # OpenTherm
@@ -431,9 +436,6 @@ UI = {
         "La caldaia non risponde sulla linea OpenTherm: controllare l'adattatore e i suoi due fili verso la caldaia.",
     "Boiler fault": "Guasto caldaia",
     "The boiler reports a fault: see its display.": "La caldaia segnala un guasto: vedere il suo display.",
-    "OpenTherm heats only": "OpenTherm solo in riscaldamento",
-    "In Cooling mode the boiler gets no heat request: choose Heating, or another output.":
-        "In raffreddamento la caldaia non riceve richieste di calore: scegliere Riscaldamento, oppure un'altra uscita.",
     "OpenTherm boiler": "Caldaia OpenTherm",
     "Used when the <b>Output</b> of the active control profile is <b>OpenTherm</b>: ":
         "Si usa quando l'<b>Uscita</b> del profilo di regolazione attivo è <b>OpenTherm</b>: ",
@@ -535,21 +537,27 @@ UI = {
     " set to ": " impostate a ",
     " copied to ": " copiato su ",
     # settings: thermostat
-    "Control profile, output, operating mode and control algorithm.": "Profilo di regolazione, uscita, modo di funzionamento e algoritmo.",
+    "Control profile, outputs, operating mode and control algorithm.": "Profilo di regolazione, uscite, modo di funzionamento e algoritmo.",
     "Control profile": "Profilo di regolazione",
     "Each profile keeps its own algorithm, hysteresis, minimum times, PID values, ":
         "Ogni profilo ha il suo algoritmo, isteresi, tempi minimi, valori PID, ",
-    "auto-tune options and output: choosing a profile loads them, and every change is saved in the active profile. ":
-        "opzioni dell'auto-tune e uscita: scegliendo un profilo si caricano i suoi valori, e ogni modifica si salva nel profilo attivo. ",
-    "Factory values: <b>Heat pump</b> long minimum times, MQTT output; <b>Boiler</b> relay output; <b>Custom</b> relay + MQTT. ":
-        "Valori di fabbrica: <b>Pompa di calore</b> tempi minimi lunghi, uscita MQTT; <b>Caldaia</b> uscita relè; <b>Personalizzato</b> relè + MQTT. ",
+    "auto-tune options and outputs: choosing a profile loads them, and every change is saved in the active profile. ":
+        "opzioni dell'auto-tune e uscite: scegliendo un profilo si caricano i suoi valori, e ogni modifica si salva nel profilo attivo. ",
+    "Factory values: <b>Heat pump</b> long minimum times, relay off (the heat pump is driven over MQTT); <b>Boiler</b> and <b>Custom</b> relay on. ":
+        "Valori di fabbrica: <b>Pompa di calore</b> tempi minimi lunghi, relè spento (la pompa di calore si comanda via MQTT); <b>Caldaia</b> e <b>Personalizzato</b> relè acceso. ",
     "Switching stops a running auto-tune.": "Il cambio di profilo interrompe un auto-tune in corso.",
-    "Where the heating / cooling request goes: <b>Relay</b> only, <b>MQTT</b> only ":
-        "Dove va la richiesta di riscaldamento / raffreddamento: solo <b>relè</b>, solo <b>MQTT</b> ",
-    "(<code>relay</code> topic, the relay stays open), both, or <b>OpenTherm</b>: a modulating boiler gets the flow temperature ":
-        "(topic <code>relay</code>, il relè resta aperto), entrambi, oppure <b>OpenTherm</b>: una caldaia modulante riceve la temperatura di mandata ",
-    "computed by the PID (OpenTherm adapter required). Saved in the active profile.":
-        "calcolata dal PID (serve un adattatore OpenTherm). Si salva nel profilo attivo.",
+    "The relay follows the heating / cooling request. Relay on or off, the request is always published ":
+        "Il relè segue la richiesta di riscaldamento / raffreddamento. Con il relè acceso o spento, la richiesta si pubblica sempre ",
+    "on MQTT too (<code>relay</code> topic).": "anche su MQTT (topic <code>relay</code>).",
+    "A modulating boiler gets the flow temperature computed by the PID (OpenTherm adapter required). ":
+        "Una caldaia modulante riceve la temperatura di mandata calcolata dal PID (serve un adattatore OpenTherm). ",
+    "In <b>Cooling</b> mode the boiler stays off; the relay and MQTT follow the request.":
+        "In <b>Raffreddamento</b> la caldaia resta spenta; il relè e MQTT seguono la richiesta.",
+    "Relay threshold": "Soglia di accensione",
+    "PID output from which the relay switches on; it switches off 5 points below. ":
+        "Uscita del PID a partire dalla quale il relè si accende; si spegne 5 punti più in basso. ",
+    "0 = any request. It applies to the <code>relay</code> topic and to the heat request of a zone too.":
+        "0 = qualsiasi richiesta. Vale anche per il topic <code>relay</code> e per la richiesta di calore di una zona.",
     "OpenTherm: flow temperature at 0 % PID output. ": "OpenTherm: temperatura di mandata con uscita PID 0 %. ",
     "Below this the boiler is not worth running.": "Più in basso non conviene far funzionare la caldaia.",
     "OpenTherm: flow temperature at 100 % PID output and during the auto-tune. ":
@@ -558,12 +566,11 @@ UI = {
     "C for floor heating, 60\\u201370 ": "C per i pannelli radianti, 60\\u201370 ",
     "C for radiators.": "C per i radiatori.",
     "Operating mode": "Modo di funzionamento",
-    "<b>Heating</b>: output ON when below the setpoint. <b>Cooling</b>: output ON when above the setpoint. ":
-        "<b>Riscaldamento</b>: uscita ON sotto il setpoint. <b>Raffreddamento</b>: uscita ON sopra il setpoint. ",
-    "The <b>OpenTherm</b> output only heats.": "L'uscita <b>OpenTherm</b> funziona solo in riscaldamento.",
+    "<b>Heating</b>: output ON when below the setpoint. <b>Cooling</b>: output ON when above the setpoint.":
+        "<b>Riscaldamento</b>: uscita ON sotto il setpoint. <b>Raffreddamento</b>: uscita ON sopra il setpoint.",
     "Control algorithm": "Algoritmo di regolazione",
-    "Hysteresis (on/off) or PID with time-proportioning of the relay. ": "Isteresi (on/off) oppure PID con modulazione a tempo dell'uscita. ",
-    "With the <b>OpenTherm</b> output the PID is always used.": "Con l'uscita <b>OpenTherm</b> si usa sempre il PID.",
+    "Hysteresis (on/off) or PID with time-proportioning of the relay.": "Isteresi (on/off) oppure PID con modulazione a tempo dell'uscita.",
+    "OpenTherm always uses the PID.": "OpenTherm usa sempre il PID.",
     "Total switching band centred on the setpoint (heating: ON at setpoint \\u2212 H/2, OFF at setpoint + H/2).":
         "Banda totale di commutazione centrata sul setpoint (riscaldamento: ON a setpoint \\u2212 H/2, OFF a setpoint + H/2).",
     "Minimum on time": "Tempo minimo ON",
@@ -610,8 +617,8 @@ UI = {
         "<span>Con questi tempi minimi il PID può solo accendere o spegnere l'uscita per tutto il ciclo. ",
     "Use a cycle time of at least three times <i>minimum on + minimum off</i>, or shorter minimum times.</span>":
         "Usa un tempo di ciclo di almeno tre volte <i>tempo minimo ON + tempo minimo OFF</i>, oppure tempi minimi più brevi.</span>",
-    "Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle). Not used with OpenTherm.":
-        "Periodo della modulazione a tempo (ad esempio 50 % = ON per metà del ciclo). Non usato con OpenTherm.",
+    "Period of the relay time-proportioning (e.g. 50 % = ON for half of the cycle).":
+        "Periodo della modulazione a tempo (ad esempio 50 % = ON per metà del ciclo).",
     "PID output": "Uscita PID",
     "Auto-tune (relay method)": "Auto-tune (metodo a relè)",
     "Tuning rule": "Regola di taratura",
@@ -666,8 +673,6 @@ UI = {
         "<b>CH1\\u2026CH8</b>: sensori esterni WN31 / WH31 (temp1f\\u2026temp8f). <b>Stazione esterna</b>: stazione meteo (tempf). ",
     "<b>WN34</b>: temperature-only probes (tf_ch1\\u2026tf_ch8), for example on the flow pipe or in a storage tank.":
         "<b>WN34</b>: sonde di sola temperatura (tf_ch1\\u2026tf_ch8), per esempio sul tubo di mandata o in un accumulo.",
-    "With the <b>MQTT server</b> of a thermostat and more than 4 thermostats, switch it off on all of them: its memory for retained messages is small.":
-        "Con il <b>server MQTT</b> di un termostato e pi\u00f9 di 4 termostati, spegnerlo su tutti: la sua memoria per i messaggi retained \u00e8 piccola.",
     # ---- zones
     "Thermostat off: no heat for the zones": "Termostato spento: niente calore per le zone",
     "This thermostat drives the boiler for every zone: while it is off, the boiler stays off.":
@@ -709,8 +714,9 @@ UI = {
     "Living room": "Soggiorno",
     "This thermostat drives the boiler": "Questo termostato comanda la caldaia",
     "Zone control": "Controllo a zone",
-    "The output of this thermostat (relay, MQTT or OpenTherm) follows the requests of the zones. Only on the thermostat of the boiler.":
-        "L'uscita di questo termostato (rel\u00e8, MQTT o OpenTherm) segue le richieste delle zone. Solo sul termostato della caldaia.",
+    "The outputs of this thermostat follow the requests of the zones. Its own room can be a zone too, with the switch <b>Own room is a zone</b> that appears here. ":
+        "Le uscite di questo termostato seguono le richieste delle zone. Anche la sua stanza pu\u00f2 essere una zona, con l'interruttore <b>Stanza propria come zona</b> che compare qui. ",
+    "Only on the thermostat of the boiler.": "Solo sul termostato della caldaia.",
     "Own room is a zone": "Stanza propria come zona",
     "<b>On</b>: its own room counts too, with its sensor and setpoint. <b>Off</b>: it only drives the boiler, and needs no sensor.":
         "<b>Acceso</b>: conta anche la sua stanza, con il suo sensore e il suo setpoint. <b>Spento</b>: comanda solo la caldaia e non ha bisogno di un sensore.",
@@ -806,8 +812,8 @@ UI = {
         "Un piccolo broker MQTT dentro il termostato, per le case che non ne hanno uno: va acceso su <b>un solo</b> ",
     "thermostat only. The Ecowitt gateway and the other thermostats connect to it; this thermostat connects to itself. ":
         "termostato. Il gateway Ecowitt e gli altri termostati si collegano a lui; questo termostato si collega a sé stesso. ",
-    "Messages are delivered at QoS 0; retained messages are kept in RAM until a restart (every thermostat publishes them again when it reconnects).":
-        "I messaggi sono consegnati con QoS 0; i messaggi retained restano in RAM fino al riavvio (ogni termostato li ripubblica quando si ricollega).",
+    "Messages are delivered at QoS 0, only to who is connected: the retain flag is ignored.":
+        "I messaggi sono consegnati con QoS 0, solo a chi è collegato: il flag retain viene ignorato.",
     "Running": "In funzione",
     "none": "nessuno",
     "not needed": "non servono",
@@ -853,15 +859,10 @@ UI = {
     "Topic name": "Nome topic",
     "This thermostat, after the prefix. Empty = device name.": "Questo termostato, dopo il prefisso. Vuoto = nome del dispositivo.",
     "Publish interval": "Intervallo di pubblicazione",
-    "Periodic publication of <code>/state</code>. The single topics ":
-        "Pubblicazione periodica di <code>/state</code>. I topic singoli ",
-    "(<code>/relay</code>, <code>/temperature</code>, \\u2026) are published once per change, and all of them again at every connection.":
-        "(<code>/relay</code>, <code>/temperature</code>, \\u2026) si pubblicano una volta per ogni cambio, e tutti di nuovo a ogni connessione.",
-    "Retained messages": "Messaggi retained",
-    "<b>On</b>: state, config and status topics carry the retain flag (the broker keeps the last value for new subscribers). ":
-        "<b>Acceso</b>: i topic state, config e status hanno il flag retain (il broker conserva l'ultimo valore per i nuovi iscritti). ",
-    "<b>Off</b>: nothing is retained, the last will included; the values the broker still keeps are deleted at the reconnection. <code>/event</code> is never retained. ":
-        "<b>Spento</b>: nulla è retained, last will compreso; i valori ancora conservati dal broker vengono cancellati alla riconnessione. <code>/event</code> non è mai retained. ",
+    "<code>/state</code>, <code>/status</code> and the single topics (<code>/relay</code>, <code>/temperature</code>, \\u2026) ":
+        "<code>/state</code>, <code>/status</code> e i topic singoli (<code>/relay</code>, <code>/temperature</code>, \\u2026) ",
+    "are published at every change and repeated at this interval. No message is retained by the broker.":
+        "si pubblicano a ogni cambiamento e si ripetono a questo intervallo. Nessun messaggio resta conservato (retained) nel broker.",
     "Reconnect": "Riconnetti",
     "Reconnecting": "Riconnessione",
     "Topics": "Topic",
@@ -915,6 +916,8 @@ UI = {
     "Signal": "Segnale",
     "MAC address": "Indirizzo MAC",
     "Uptime": "Tempo di attività",
+    "Free memory": "Memoria libera",
+    " (minimum ": " (minimo ",
     "Status LED": "LED di stato",
     "Off = the status LED stays completely dark. It is switched on again by a factory reset (WiFi setup).":
         "Spento = il LED di stato resta completamente buio. Si riaccende con un reset di fabbrica (configurazione WiFi).",
@@ -1102,7 +1105,6 @@ MOCK = {
     "heating active \\u00b7 MQTT only": "riscaldamento \\u00b7 solo MQTT",
     "Custom \\u00b7 band": "Personalizzato \\u00b7 banda",
     "Heat pump|Boiler|Custom": "Pompa di calore|Caldaia|Personalizzato",
-    "Relay|MQTT|Relay + MQTT": "Rel\u00e8|MQTT|Rel\u00e8 + MQTT",
     "maximum": "massimo",
     "max_rise": "salita_massima",
     "cycles": "cicli",
@@ -1116,12 +1118,16 @@ MOCK = {
     "24 hours selected": "24 ore selezionate",
     "Restarting": "Riavvio in corso",
     "MQTT / Ecowitt source is not delivering": "MQTT / Ecowitt selezionata non fornisce dati",
-    "Running on port 1883 - 4 of 16 clients": "In funzione sulla porta 1883 - 4 di 16 client",
+    "Running on port 1883 - 4 of 32 clients": "In funzione sulla porta 1883 - 4 di 32 client",
     "smart-thermostat-a1b2c3 (local), GW3000A (192.168.1.40), ": "smart-thermostat-a1b2c3 (locale), GW3000A (192.168.1.40), ",
     "broker 192.168.1.57, port 1883": "broker 192.168.1.57, porta 1883",
     "Error: cannot listen on port 80 (used by the web UI)": "Errore: impossibile ascoltare sulla porta 80 (usata dalla WebUI)",
     "(inverted)": "(invertito)",
-    "Relay|MQTT|Relay + MQTT|OpenTherm": "Rel\u00e8|MQTT|Rel\u00e8 + MQTT|OpenTherm",
+    "118 kB (minimum 96 kB)": "118 kB (minimo 96 kB)",
+    "flame on \\u00b7 relay on": "fiamma accesa \\u00b7 rel\u00e8 acceso",
+    "flame on \\u00b7 relay off": "fiamma accesa \\u00b7 rel\u00e8 spento",
+    "relay o": "rel\u00e8 ",
+    "cooling active \\u00b7 relay + MQTT": "raffreddamento \\u00b7 rel\u00e8 + MQTT",
     "flow 44.5": "mandata 44.5",
     "LED red": "LED rosso",
     "LED blinking once per second": "LED che lampeggia una volta al secondo",

@@ -154,7 +154,8 @@ lines.append("")
 for n, (path, code) in enumerate(lambdas):
     where = "/".join(str(p) for p in path)
     lines.append(f"// {where}")
-    lines.append(f"void lambda_{n}({args_for(path)}) {{")
+    ret = "float" if len(path) == 3 and path[0] == "sensor" else "void"  # value of a template sensor
+    lines.append(f"{ret} lambda_{n}({args_for(path)}) {{")
     lines.append(rewrite(code))
     lines.append("}")
     lines.append("")
