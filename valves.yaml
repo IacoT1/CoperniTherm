@@ -1,0 +1,81 @@
+# =============================================================================
+#  Radiator valves: Shelly BLU TRV over Bluetooth, without a gateway.
+#  Included by the four thermostat YAML files with one line:
+#
+#      packages:
+#        valves: !include valves.yaml
+#
+#  Remove that line to build a firmware without Bluetooth and without valves.
+#  Up to 6 valves per thermostat, all in the room of its sensor; they follow the
+#  PID output. Bluetooth runs only while there are valves to drive.
+# =============================================================================
+
+esp32:
+  framework:
+    sdkconfig_options:
+      # A refused encryption would delete the pairing, and the valve would have to
+      # be paired again: here only "Forget" removes a valve
+      CONFIG_BT_BLE_SMP_REMOVE_BOND_ON_PAIR_FAIL_AS_CENTRAL: n
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [blutrv]
+
+esp32_ble:
+  enable_on_boot: false            # switched on by the valves component when needed
+  connection_timeout: 40s          # a valve is heard about every 8 s
+  max_connections: 1               # one valve at a time
+
+esp32_ble_tracker:
+  scan_parameters:
+    interval: 320ms
+    window: 160ms
+    active: false                  # nothing is asked of the valves while listening
+
+blutrv:
+  id: valves_hub
+  output_id: output_trv
+  state_id: valves_state
+
+switch:
+  # The valves follow the PID output of this room, like OpenTherm; saved in the
+  # active control profile
+  - platform: template
+    id: output_trv
+    name: "TRV output"
+    icon: mdi:radiator
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: |-
+          if (id(control_algorithm).active_index().value_or(0) != tstat::ALGO_PID)
+            id(control_algorithm).make_call().set_index(tstat::ALGO_PID).perform();
+      - script.execute: state_changed
+    on_turn_off:                   # the valves go back to their own thermostat
+      - script.execute: state_changed
+
+text_sensor:
+  # The valves and the pairing, for the web page (JSON)
+  - platform: template
+    id: valves_state
+    name: "Valves"
+    icon: mdi:radiator
+    entity_category: diagnostic
+
+text:
+  # From the web page: pair, pair:PIN, forget:MAC, calibrate:MAC, name:MAC:text
+  - platform: template
+    id: valve_command
+    name: "Valve command"
+    icon: mdi:radiator
+    entity_category: config
+    mode: text
+    max_length: 64
+    optimistic: false
+    set_action:
+      - lambda: |-
+          if (blutrv::global_hub == nullptr || !blutrv::global_hub->command(x))
+            ESP_LOGW("valves", "Command not understood: %s", x.c_str());

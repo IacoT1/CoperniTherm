@@ -1,0 +1,82 @@
+# Runs the tests of the project on every push to main and on every pull request
+# (not on the tags: a release is made from a commit already tested):
+#  - host tests: control logic (thermal simulation), MQTT bridge, Ecowitt HTTP
+#    receiver, MQTT server on real sockets, OpenTherm boiler simulator, YAML
+#    lambdas type-checked against ESPHome interfaces
+#  - web UI in headless Chromium against a mock of the ESPHome web server
+#  - a real ESPHome build of every firmware, with the last ESPHome release on
+#    ESP-IDF 5 and with the current one (ESP-IDF 6)
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - run: sh tests/run_tests.sh
+
+  web-ui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: sh tests/run_ui_tests.sh
+
+  esphome:
+    name: ESPHome ${{ matrix.esphome }} (${{ matrix.config }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        esphome: ["2026.11.2", "2026.12.2"]
+        config:
+          - smart-thermostat.yaml
+          - thermostat-m5.yaml
+          - thermostat-shelly1g3.yaml
+          - thermostat-shelly1g4.yaml
+          - opentherm-boiler-sim.yaml
+          - tools/shelly1g4-probe.yaml
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install esphome==${{ matrix.esphome }}
+      - name: Random keys for this build only
+        run: |
+          python - <<'PY'
+          import base64, os
+          with open("secrets.yaml", "w") as f:
+              for k in ("api_encryption_key", "api_encryption_key_m5", "api_encryption_key_shelly"):
+                  f.write(f'{k}: "{base64.b64encode(os.urandom(32)).decode()}"\n')
+          PY
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+            .esphome
+          key: esphome-${{ matrix.esphome }}-${{ matrix.config }}
+      - run: esphome compile ${{ matrix.config }}
+      - name: The ready-made version of this firmware is valid without secrets
+        if: ${{ matrix.config != 'opentherm-boiler-sim.yaml' && !startsWith(matrix.config, 'tools/') }}
+        run: |
+          python tools/public_build.py "$(basename ${{ matrix.config }} .yaml)" --prepare-only
+          rm secrets.yaml
+          esphome config public-${{ matrix.config }} > /dev/null

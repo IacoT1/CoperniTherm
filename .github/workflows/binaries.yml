@@ -1,0 +1,58 @@
+# Builds the firmware files of a release and attaches them to it, when the release is published:
+#   CoperniTherm_<board>_v<version>_FIRST-INSTALL.bin   CoperniTherm_<board>_v<version>_UPDATE.bin
+# They contain no secrets: see tools/public_build.py. The installation page follows (install-page.yml).
+name: binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach the files to (for example v1.19.0)
+        required: true
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    name: ${{ matrix.model }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        model: [smart-thermostat, thermostat-m5, thermostat-shelly1g3, thermostat-shelly1g4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install esphome==2026.12.2
+      - run: python tools/public_build.py ${{ matrix.model }}
+      - name: The files belong to this release
+        run: ls dist/*_"$TAG"_FIRST-INSTALL.bin dist/*_"$TAG"_UPDATE.bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.model }}
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    name: Attach to the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum *.bin | tee "CoperniTherm_${TAG}_SHA256SUMS.txt"
+      - run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

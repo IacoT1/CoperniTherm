@@ -1,0 +1,39 @@
+# Installation page (GitHub Pages): flashes the files of the latest release from the browser, with ESP Web Tools.
+# It runs from main after the binaries are attached: GitHub does not let a tag publish the pages.
+# Needed once: Settings -> Pages -> Source: GitHub Actions.
+name: install page
+
+on:
+  workflow_run:
+    workflows: [binaries]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: gh release download --pattern '*_FIRST-INSTALL.bin' --dir site/firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: cp docs/img/phone_home.png site/ && python3 tools/install_page.py site
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5

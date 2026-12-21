@@ -1,0 +1,7 @@
+# ESP32-S3-Zero, 4 MB flash: two firmware slots of 1.94 MB (safe updates) and 64 kB for the settings (NVS).
+# Name,   Type, SubType, Offset,   Size
+otadata,  data, ota,     0x9000,   0x2000
+phy_init, data, phy,     0xB000,   0x1000
+app0,     app,  ota_0,   0x10000,  0x1F0000
+app1,     app,  ota_1,   0x200000, 0x1F0000
+nvs,      data, nvs,     0x3F0000, 0x10000

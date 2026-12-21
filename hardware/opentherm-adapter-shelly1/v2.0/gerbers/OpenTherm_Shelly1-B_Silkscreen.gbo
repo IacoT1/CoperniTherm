@@ -1,0 +1,84 @@
+G04 #@! TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*
+G04 #@! TF.CreationDate,2026-12-07T01:23:24+01:00*
+G04 #@! TF.ProjectId,OpenTherm_Shelly1,4f70656e-5468-4657-926d-5f5368656c6c,rev?*
+G04 #@! TF.SameCoordinates,Original*
+G04 #@! TF.FileFunction,Legend,Bot*
+G04 #@! TF.FilePolarity,Positive*
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.8) date 2026-12-07 01:23:24*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+G04 Aperture macros list*
+%AMRoundRect*
+0 Rectangle with rounded corners*
+0 $1 Rounding radius*
+0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*
+0 Add a 4 corners polygon primitive as box body*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+0 Add four circle primitives for the rounded corners*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+0 Add four rect primitives between the rounded corners*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*%
+%AMRotRect*
+0 Rectangle, with rotation*
+0 The origin of the aperture is its center*
+0 $1 length*
+0 $2 width*
+0 $3 Rotation angle, in degrees counterclockwise*
+0 Add horizontal line*
+21,1,$1,$2,0,0,$3*%
+G04 Aperture macros list end*
+%ADD10C,0.120000*%
+%ADD11RoundRect,0.250000X1.000000X1.000000X-1.000000X1.000000X-1.000000X-1.000000X1.000000X-1.000000X0*%
+%ADD12C,2.500000*%
+%ADD13RotRect,1.000000X1.000000X225.000000*%
+%ADD14C,1.000000*%
+G04 APERTURE END LIST*
+G04 #@! TO.C,J1*
+D10*
+X56252513Y-73313000D02*
+X61594704Y-78655192D01*
+X56601323Y-72964190D02*
+X56252513Y-73313000D01*
+X56747487Y-70527000D02*
+X55927244Y-71347244D01*
+X57320244Y-71099756D02*
+X56747487Y-70527000D01*
+X57893000Y-71672513D02*
+X57544190Y-72021323D01*
+X57893000Y-71672513D02*
+X63235192Y-77014704D01*
+X62190143Y-78059754D02*
+X61594704Y-78655192D01*
+X63235192Y-77014704D02*
+X62639754Y-77610143D01*
+G04 #@! TD*
+%LPC*%
+D11*
+G04 #@! TO.C,J2*
+X80545000Y-53132500D03*
+D12*
+X75465000Y-53132500D03*
+G04 #@! TD*
+D13*
+G04 #@! TO.C,J1*
+X56500000Y-71920000D03*
+D14*
+X57398026Y-72818026D03*
+X58296051Y-73716051D03*
+X59194077Y-74614077D03*
+X60092102Y-75512102D03*
+X60990128Y-76410128D03*
+X61888154Y-77308154D03*
+G04 #@! TD*
+%LPD*%
+M02*
