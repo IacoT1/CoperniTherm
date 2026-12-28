@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install CoperniTherm</title>
+<meta name="description" content="Install the CoperniTherm thermostat firmware from the browser">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+:root { --bg: #0b1020; --card: #141b31; --line: #263050; --fg: #e8ecf8; --muted: #9aa6c6; --heat: #ff7a2f; --ok: #22c55e; color-scheme: dark; }
+@media (prefers-color-scheme: light) { :root { --bg: #eef1f8; --card: #fff; --line: #d9dfee; --fg: #121a33; --muted: #56617f; color-scheme: light; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 24px 16px 56px; }
+header { display: flex; gap: 28px; align-items: center; justify-content: space-between; }
+header img { width: 170px; border-radius: 20px; border: 1px solid var(--line); flex: none; }
+h1 { font-size: 34px; line-height: 1.15; margin: 0 0 10px; }
+h2 { font-size: 20px; margin: 36px 0 12px; }
+p { margin: 0 0 12px; } .muted { color: var(--muted); font-size: 14.5px; }
+a { color: #4aa8ff; }
+.lang { display: block; margin: 0 0 8px auto; background: none; border: 1px solid var(--line); border-radius: 9px; color: inherit; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 14px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+.card b { font-size: 18px; } .card esp-web-install-button { margin-top: auto; padding-top: 10px; }
+button.go { width: 100%; border: 0; border-radius: 11px; padding: 11px; background: var(--heat); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+ol { padding-left: 22px; margin: 0; } li { margin: 6px 0; }
+[data-it] { display: none; } html[lang=it] [data-it] { display: revert; } html[lang=it] [data-en] { display: none; }
+@media (max-width: 620px) { header img { display: none; } h1 { font-size: 26px; } }
+</style>
+</head>
+<body>
+<main>
+<button class="lang" id="lang">Italiano</button>
+<header>
+  <div>
+    <h1><span data-en>Install CoperniTherm</span><span data-it>Installa CoperniTherm</span></h1>
+    <p data-en>Connect the board to this computer, choose it below and press <b>Install</b>. Nothing to compile. Use Chrome, Edge or Firefox (151 or later) on a computer.</p>
+    <p data-it>Collega la scheda a questo computer, sceglila qui sotto e premi <b>Installa</b>. Non c'è niente da compilare. Usa Chrome, Edge o Firefox (dalla versione 151) su un computer.</p>
+    <p class="muted">{{version}} · <a href="https://github.com/IacoT1/CoperniTherm">GitHub</a></p>
+  </div>
+  <img src="phone_home.png" alt="">
+</header>
+
+<h2><span data-en>With a USB-C cable</span><span data-it>Con un cavo USB-C</span></h2>
+<div class="grid">
+  <div class="card"><b>M5Stack AtomS3 Lite</b>
+    <span class="muted" data-en>C124, the small cube with a button</span><span class="muted" data-it>C124, il piccolo cubo con il pulsante</span>
+    <esp-web-install-button manifest="M5Stack-AtomS3-Lite.json"><button class="go" slot="activate"><span data-en>Install on AtomS3 Lite</span><span data-it>Installa su AtomS3 Lite</span></button>
+      <span slot="unsupported" class="muted">Chrome / Edge / Firefox 151+</span></esp-web-install-button></div>
+  <div class="card"><b>ESP32-S3-Zero</b>
+    <span class="muted">Waveshare, ESP32-S3FH4R2</span>
+    <esp-web-install-button manifest="ESP32-S3-Zero.json"><button class="go" slot="activate"><span data-en>Install on ESP32-S3-Zero</span><span data-it>Installa su ESP32-S3-Zero</span></button>
+      <span slot="unsupported" class="muted">Chrome / Edge / Firefox 151+</span></esp-web-install-button></div>
+</div>
+
+<h2><span data-en>With a 3.3 V USB-serial adapter</span><span data-it>Con un adattatore USB-seriale a 3,3 V</span></h2>
+<p class="muted" data-en>The Shelly is flashed from its 7-pin header, disconnected from the mains: <a href="https://github.com/IacoT1/CoperniTherm/blob/main/docs/en/hardware.md#shelly-1-gen3-version">wiring</a>.</p>
+<p class="muted" data-it>La Shelly si programma dal suo header a 7 pin, scollegata dalla rete: <a href="https://github.com/IacoT1/CoperniTherm/blob/main/docs/it/hardware.md#versione-shelly-1-gen3">collegamenti</a>.</p>
+<div class="grid">
+  <div class="card"><b>Shelly 1 Gen3</b><span class="muted">S3SW-001X16EU</span>
+    <esp-web-install-button manifest="Shelly-1-Gen3.json"><button class="go" slot="activate"><span data-en>Install on Shelly 1 Gen3</span><span data-it>Installa su Shelly 1 Gen3</span></button>
+      <span slot="unsupported" class="muted">Chrome / Edge / Firefox 151+</span></esp-web-install-button></div>
+  <div class="card"><b>Shelly 1 Gen4</b><span class="muted">S4SW-001X16EU</span>
+    <esp-web-install-button manifest="Shelly-1-Gen4.json"><button class="go" slot="activate"><span data-en>Install on Shelly 1 Gen4</span><span data-it>Installa su Shelly 1 Gen4</span></button>
+      <span slot="unsupported" class="muted">Chrome / Edge / Firefox 151+</span></esp-web-install-button></div>
+</div>
+
+<h2><span data-en>Then</span><span data-it>Poi</span></h2>
+<ol data-en>
+  <li>Give it your WiFi: here in the browser on the USB boards, or from the hotspot of the thermostat (<code>thermostat-…</code>).</li>
+  <li>Open its address: the interface is ready. Without a sensor you can already try schedule, settings and MQTT.</li>
+  <li>From now on it updates from <i>Settings → System → Firmware update</i>.</li>
+</ol>
+<ol data-it>
+  <li>Dagli il tuo WiFi: qui nel browser per le schede USB, oppure dall'hotspot del termostato (<code>thermostat-…</code>).</li>
+  <li>Apri il suo indirizzo: l'interfaccia è pronta. Anche senza sensore puoi già provare programma settimanale, impostazioni e MQTT.</li>
+  <li>Da qui in poi si aggiorna da <i>Settings → System → Firmware update</i>.</li>
+</ol>
+</main>
+<script>
+var root = document.documentElement, b = document.getElementById('lang');
+function set(l) { root.lang = l; b.textContent = l === 'it' ? 'English' : 'Italiano'; }
+set(/^it/i.test(navigator.language) ? 'it' : 'en');
+b.onclick = function () { set(root.lang === 'it' ? 'en' : 'it'); };
+</script>
+</body>
+</html>
